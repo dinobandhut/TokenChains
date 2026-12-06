@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: tokenchains-studio
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.23.5"
+      - key: NODE_ENV
+        value: production
+      - key: TATASERVICE_DOMAIN
+        value: rpctata.duckdns.org
+      - key: TATASERVICE_RPC_PORT
+        value: "443"
+      - key: TATASERVICE_RPC_URL
+        value: https://rpctata.duckdns.org/rpc
+      - key: TATASERVICE_CHAIN_ID
+        value: "810161"
+      - key: TATASERVICE_EXPLORER_URL
+        value: https://exploretata.duckdns.org
+      - key: VITE_WALLETCONNECT_PROJECT_ID
+        value: b975525d04c279d5214e35c6fbb85b4a
