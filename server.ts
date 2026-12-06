@@ -78,6 +78,7 @@ interface CompiledContractOutput {
 
 async function createServer() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "512kb" }));
 
   // Health & TataService Blockchain defaults
@@ -314,7 +315,10 @@ async function createServer() {
     }
   });
 
-  if (process.env.NODE_ENV === "production") {
+  const isProduction =
+    process.env.NODE_ENV === "production" || process.env.RENDER === "true";
+
+  if (isProduction) {
     const distDir = path.resolve(__dirname, "dist");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
