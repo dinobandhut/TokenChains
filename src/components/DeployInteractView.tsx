@@ -19,7 +19,11 @@ import {
   NetworkConfig,
 } from "../types/web3";
 import { WalletState } from "../lib/useWeb3Wallet";
-import { formatShortAddress } from "../lib/networks";
+import {
+  OWNER_FEE_WALLET,
+  formatShortAddress,
+  resolveCreationFee,
+} from "../lib/networks";
 
 const STANDARD_ERC20_INTERACT_ABI: Record<string, unknown>[] = [
   { type: "function", name: "name", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
@@ -76,6 +80,7 @@ const STANDARD_ERC20_INTERACT_ABI: Record<string, unknown>[] = [
 interface DeployInteractViewProps {
   wallet: WalletState;
   activeNetwork: NetworkConfig;
+  networks: NetworkConfig[];
   compiledContracts: CompiledContract[];
   selectedContractIndex: number;
   onSelectContractIndex: (idx: number) => void;
@@ -101,6 +106,7 @@ interface DeployInteractViewProps {
 export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
   wallet,
   activeNetwork,
+  networks,
   compiledContracts,
   selectedContractIndex,
   onSelectContractIndex,
@@ -153,6 +159,9 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
 
   const chainMismatch =
     wallet.connected && wallet.chainId !== null && wallet.chainId !== activeNetwork.chainId;
+
+  const effectiveChainId = wallet.connected && wallet.chainId ? wallet.chainId : activeNetwork.chainId;
+  const feeSummary = resolveCreationFee(effectiveChainId, wallet.address, networks);
 
   const parseTokenAmount = (raw: string): bigint => {
     const clean = raw.trim();
@@ -347,17 +356,40 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
                 </div>
 
                 {activeCompiled && (
-                  <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-800 bg-[#0B0F17] p-3 text-xs">
-                    <div>
-                      <div className="text-slate-400">Bytecode Size</div>
-                      <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
-                        {(activeCompiled.bytecode.length / 2 - 1).toLocaleString()} bytes
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-800 bg-[#0B0F17] p-3 text-xs">
+                      <div>
+                        <div className="text-slate-400">Bytecode Size</div>
+                        <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
+                          {(activeCompiled.bytecode.length / 2 - 1).toLocaleString()} bytes
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-400">Deploy Chain</div>
+                        <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
+                          {feeSummary.symbol} · ID {effectiveChainId}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-slate-400">Target Chain</div>
-                      <div className="mt-0.5 font-mono font-semibold text-slate-100 tabular-nums">
-                        {activeNetwork.currencySymbol} · ID {activeNetwork.chainId}
+
+                    <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-400">Token Creation Fee</span>
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            feeSummary.isOwnerExempt ? "text-emerald-400" : "text-slate-100"
+                          }`}
+                        >
+                          {feeSummary.isOwnerExempt
+                            ? `0 ${feeSummary.symbol} (Owner Exempt)`
+                            : `${feeSummary.feeNative} ${feeSummary.symbol}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span>Treasury Wallet</span>
+                        <span className="font-mono text-slate-300">
+                          {formatShortAddress(OWNER_FEE_WALLET)}
+                        </span>
                       </div>
                     </div>
                   </div>

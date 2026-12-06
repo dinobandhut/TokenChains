@@ -15,9 +15,11 @@ import {
   sanitizeContractIdentifier,
 } from "./lib/erc20Generator";
 import {
+  OWNER_FEE_WALLET,
   PRESET_NETWORKS,
   TATASERVICE_DEFAULT_NETWORK,
   formatShortAddress,
+  resolveCreationFee,
 } from "./lib/networks";
 import { useWeb3Wallet } from "./lib/useWeb3Wallet";
 import {
@@ -42,6 +44,7 @@ type WorkspaceTab = "creator" | "ide" | "deploy" | "transactions";
 const TX_HISTORY_STORAGE_KEY = "tokenchains_tx_history_v1";
 const DEPLOYED_STORAGE_KEY = "tokenchains_deployed_contracts_v1";
 const TATASERVICE_CONFIG_KEY = "tokenchains_tataservice_cfg_v2";
+const CUSTOM_NETWORKS_KEY = "tokenchains_custom_networks_v1";
 
 const DEFAULT_TOKEN_CONFIG: TokenConfig = {
   name: "TataService Token",
@@ -73,9 +76,26 @@ export default function App() {
     return TATASERVICE_DEFAULT_NETWORK;
   });
 
+  const [customNetworks, setCustomNetworks] = useState<NetworkConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem(CUSTOM_NETWORKS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? (parsed as NetworkConfig[]) : [];
+      }
+    } catch {
+      // ignore storage error
+    }
+    return [];
+  });
+
   const networks = useMemo<NetworkConfig[]>(() => {
-    return [tataNetwork, ...PRESET_NETWORKS.filter((n) => !n.isTataService)];
-  }, [tataNetwork]);
+    return [
+      tataNetwork,
+      ...PRESET_NETWORKS.filter((n) => !n.isTataService),
+      ...customNetworks,
+    ];
+  }, [tataNetwork, customNetworks]);
 
   const [selectedNetworkId, setSelectedNetworkId] = useState<string>(tataNetwork.id);
   const activeNetwork = useMemo(
@@ -95,12 +115,44 @@ export default function App() {
     });
   }, []);
 
-  // Wallet Hook (MetaMask + WalletConnect + ethers)
+  const handleAddCustomNetwork = useCallback((network: NetworkConfig) => {
+    setCustomNetworks((prev) => {
+      const filtered = prev.filter(
+        (n) => n.id !== network.id && n.chainId !== network.chainId
+      );
+      const next = [...filtered, { ...network, isCustom: true }];
+      try {
+        localStorage.setItem(CUSTOM_NETWORKS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+    setSelectedNetworkId(network.id);
+  }, []);
+
+  const handleRemoveCustomNetwork = useCallback(
+    (id: string) => {
+      setCustomNetworks((prev) => {
+        const next = prev.filter((n) => n.id !== id);
+        try {
+          localStorage.setItem(CUSTOM_NETWORKS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage error
+        }
+        return next;
+      });
+      setSelectedNetworkId((prevId) => (prevId === id ? tataNetwork.id : prevId));
+    },
+    [tataNetwork.id]
+  );
+
+  // Wallet Hook (Multi-wallet + WalletConnect + ethers)
   const {
     wallet,
     wcProjectId,
     saveWcProjectId,
-    connectMetaMask,
+    connectInjectedWallet,
     connectWalletConnect,
     cancelWalletConnect,
     disconnect,
@@ -349,14 +401,52 @@ export default function App() {
       setDeploying(true);
       let pendingTxId = "";
 
+      const targetChainId = wallet.chainId ?? activeNetwork.chainId;
+      const feeInfo = resolveCreationFee(targetChainId, wallet.address, networks);
+
       try {
+        const feeText = feeInfo.isOwnerExempt
+          ? "0 (Owner Wallet Exempt)"
+          : feeInfo.feeWei > 0n
+            ? `${feeInfo.feeNative} ${feeInfo.symbol} → ${OWNER_FEE_WALLET}`
+            : `0 ${feeInfo.symbol}`;
+
         appendLog(
           "info",
           `Submitting deployment for ${compiled.contractName}`,
-          `Network: ${activeNetwork.name} (Chain ID ${wallet.chainId ?? activeNetwork.chainId})`
+          `Network: ${feeInfo.networkName} (Chain ID ${targetChainId}) · Creation Fee: ${feeText}`
         );
 
-        const deployment = await deployContract(compiled.abi, compiled.bytecode);
+        const deployment = await deployContract(
+          compiled.abi,
+          compiled.bytecode,
+          feeInfo.feeWei
+        );
+
+        if (deployment.feeTxHash) {
+          const feeTxRecord: TransactionRecord = {
+            id: `fee-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            hash: deployment.feeTxHash,
+            type: "fee",
+            methodName: "creationFee()",
+            contractAddress: "",
+            contractName: compiled.contractName,
+            from: wallet.address,
+            to: OWNER_FEE_WALLET,
+            valueSummary: `${feeInfo.feeNative} ${feeInfo.symbol}`,
+            chainId: targetChainId,
+            networkName: feeInfo.networkName,
+            status: "confirmed",
+            timestamp: new Date().toISOString(),
+          };
+          setTransactions((prev) => [feeTxRecord, ...prev]);
+          appendLog(
+            "success",
+            `Creation fee sent (${feeInfo.feeNative} ${feeInfo.symbol})`,
+            `Tx Hash: ${deployment.feeTxHash}`
+          );
+        }
+
         const txId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         pendingTxId = txId;
 
@@ -368,8 +458,11 @@ export default function App() {
           contractAddress: "",
           contractName: compiled.contractName,
           from: wallet.address,
-          chainId: wallet.chainId ?? activeNetwork.chainId,
-          networkName: activeNetwork.name,
+          to: feeInfo.feeWei > 0n ? OWNER_FEE_WALLET : undefined,
+          valueSummary:
+            feeInfo.feeWei > 0n ? `${feeInfo.feeNative} ${feeInfo.symbol}` : undefined,
+          chainId: targetChainId,
+          networkName: feeInfo.networkName,
           status: "pending",
           timestamp: new Date().toISOString(),
         };
@@ -383,8 +476,8 @@ export default function App() {
           contractName: compiled.contractName,
           address: receipt.address,
           txHash: deployment.txHash,
-          chainId: wallet.chainId ?? activeNetwork.chainId,
-          networkName: activeNetwork.name,
+          chainId: targetChainId,
+          networkName: feeInfo.networkName,
           deployer: wallet.address,
           abi: compiled.abi,
           deployedAt: new Date().toISOString(),
@@ -428,7 +521,7 @@ export default function App() {
         setDeploying(false);
       }
     },
-    [activeNetwork.chainId, activeNetwork.name, appendLog, deployContract, wallet.address, wallet.chainId, wallet.connected]
+    [activeNetwork.chainId, appendLog, deployContract, networks, wallet.address, wallet.chainId, wallet.connected]
   );
 
   // Contract Read/Write Execution Handler
@@ -603,7 +696,7 @@ export default function App() {
           >
             <Wallet className="h-3.5 w-3.5" />
             {wallet.connected && wallet.address
-              ? `${wallet.walletKind === "walletconnect" ? "WalletConnect" : "MetaMask"} · ${formatShortAddress(wallet.address)}`
+              ? `${wallet.walletName || "Wallet"} · ${formatShortAddress(wallet.address)}`
               : "Connect Wallet"}
           </button>
         </div>
@@ -677,6 +770,9 @@ export default function App() {
                 compiling={compiling}
                 compileResult={compileResult}
                 activeNetwork={activeNetwork}
+                networks={networks}
+                walletAddress={wallet.address}
+                walletChainId={wallet.chainId}
               />
             )}
 
@@ -798,6 +894,7 @@ export default function App() {
               <DeployInteractView
                 wallet={wallet}
                 activeNetwork={activeNetwork}
+                networks={networks}
                 compiledContracts={compileResult?.contracts ?? []}
                 selectedContractIndex={selectedContractIndex}
                 onSelectContractIndex={setSelectedContractIndex}
@@ -886,24 +983,26 @@ export default function App() {
         </main>
       </div>
 
-      {/* MetaMask, WalletConnect & TataService Network Modal */}
+      {/* Multi-Wallet, WalletConnect & TataService Blockchain Modal */}
       <WalletNetworkModal
         open={walletModalOpen}
         onClose={() => setWalletModalOpen(false)}
         wallet={wallet}
         wcProjectId={wcProjectId}
         onSaveWcProjectId={saveWcProjectId}
-        onConnectMetaMask={async () => {
-          const res = await connectMetaMask();
+        onConnectInjected={async (kind) => {
+          const res = await connectInjectedWallet(kind);
           if (res.ok) {
-            appendLog("success", "MetaMask connected", `Account ${res.address}`);
+            appendLog("success", `${res.walletName} connected`, `Account ${res.address}`);
           }
           return res;
         }}
-        onConnectWalletConnect={async (id) => {
-          const res = await connectWalletConnect(id);
+        onConnectWalletConnect={async (id, useOfficialModal = true) => {
+          const res = await connectWalletConnect(id, useOfficialModal);
           if (res.ok) {
             appendLog("success", "WalletConnect paired", `Account ${res.address}`);
+          } else if (res.error) {
+            appendLog("warning", "WalletConnect pairing ended", res.error);
           }
           return res;
         }}
@@ -916,6 +1015,8 @@ export default function App() {
         activeNetwork={activeNetwork}
         onSelectNetwork={(net) => setSelectedNetworkId(net.id)}
         onUpdateTataServiceNetwork={updateTataServiceNetwork}
+        onAddCustomNetwork={handleAddCustomNetwork}
+        onRemoveCustomNetwork={handleRemoveCustomNetwork}
         onSwitchOrAddNetwork={switchOrAddNetwork}
         rpcProbe={rpcProbe}
         onProbeRpc={handleProbeRpc}

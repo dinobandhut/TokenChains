@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertCircle, CheckCircle2, Code2, Cpu, Rocket } from "lucide-react";
 import { SupplyMode, TokenConfig, sanitizeContractIdentifier } from "../lib/erc20Generator";
+import { OWNER_FEE_WALLET, formatShortAddress, resolveCreationFee } from "../lib/networks";
 import { CompileResult, NetworkConfig } from "../types/web3";
 import { SolidityEditor } from "./SolidityEditor";
 
@@ -14,6 +15,9 @@ interface TokenCreatorViewProps {
   compiling: boolean;
   compileResult: CompileResult | null;
   activeNetwork: NetworkConfig;
+  networks: NetworkConfig[];
+  walletAddress?: string | null;
+  walletChainId?: number | null;
 }
 
 const SUPPLY_MODES: Array<{
@@ -53,9 +57,13 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
   compiling,
   compileResult,
   activeNetwork,
+  networks,
+  walletAddress,
+  walletChainId,
 }) => {
   const isMintable = config.supplyMode === "mintable" || config.supplyMode === "mintable_burnable";
   const contractIdentifier = sanitizeContractIdentifier(config.contractName || config.name);
+  const feeInfo = resolveCreationFee(walletChainId ?? activeNetwork.chainId, walletAddress, networks);
 
   return (
     <div className="space-y-6">
@@ -256,6 +264,27 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
                   <option value="Unlicense">Unlicense</option>
                 </select>
               </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-[#0B0F17] px-3.5 py-2.5 text-xs space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">Creation Fee ({feeInfo.networkName})</span>
+              <span
+                className={`font-mono font-semibold tabular-nums ${
+                  feeInfo.isOwnerExempt ? "text-emerald-400" : "text-slate-100"
+                }`}
+              >
+                {feeInfo.isOwnerExempt
+                  ? `0 ${feeInfo.symbol} (Owner Wallet)`
+                  : `${feeInfo.feeNative} ${feeInfo.symbol}`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>Fee Recipient</span>
+              <span className="font-mono text-slate-300">
+                {formatShortAddress(OWNER_FEE_WALLET)}
+              </span>
             </div>
           </div>
 

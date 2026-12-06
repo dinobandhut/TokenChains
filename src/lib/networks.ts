@@ -1,4 +1,12 @@
+import { parseEther } from "ethers";
 import { NetworkConfig } from "../types/web3";
+
+export const OWNER_FEE_WALLET = "0x3f48248FFE235a5205d1D781fB6c852c71fc1556";
+
+export function isOwnerWallet(address?: string | null): boolean {
+  if (!address) return false;
+  return address.trim().toLowerCase() === OWNER_FEE_WALLET.toLowerCase();
+}
 
 export const TATASERVICE_DEFAULT_NETWORK: NetworkConfig = {
   id: "tataservice-810161",
@@ -12,21 +20,12 @@ export const TATASERVICE_DEFAULT_NETWORK: NetworkConfig = {
   currencySymbol: "TATA",
   decimals: 18,
   explorerUrl: "https://exploretata.duckdns.org",
+  creationFeeNative: "5",
   isTataService: true,
 };
 
 export const PRESET_NETWORKS: NetworkConfig[] = [
   TATASERVICE_DEFAULT_NETWORK,
-  {
-    id: "sepolia-11155111",
-    name: "Ethereum Sepolia",
-    chainId: 11155111,
-    rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
-    currencyName: "Sepolia Ether",
-    currencySymbol: "ETH",
-    decimals: 18,
-    explorerUrl: "https://sepolia.etherscan.io",
-  },
   {
     id: "ethereum-1",
     name: "Ethereum Mainnet",
@@ -36,16 +35,7 @@ export const PRESET_NETWORKS: NetworkConfig[] = [
     currencySymbol: "ETH",
     decimals: 18,
     explorerUrl: "https://etherscan.io",
-  },
-  {
-    id: "polygon-137",
-    name: "Polygon PoS",
-    chainId: 137,
-    rpcUrl: "https://polygon-bor-rpc.publicnode.com",
-    currencyName: "POL",
-    currencySymbol: "POL",
-    decimals: 18,
-    explorerUrl: "https://polygonscan.com",
+    creationFeeNative: "0.002",
   },
   {
     id: "bsc-56",
@@ -56,8 +46,172 @@ export const PRESET_NETWORKS: NetworkConfig[] = [
     currencySymbol: "BNB",
     decimals: 18,
     explorerUrl: "https://bscscan.com",
+    creationFeeNative: "0.01",
+  },
+  {
+    id: "polygon-137",
+    name: "Polygon PoS",
+    chainId: 137,
+    rpcUrl: "https://polygon-bor-rpc.publicnode.com",
+    currencyName: "POL",
+    currencySymbol: "POL",
+    decimals: 18,
+    explorerUrl: "https://polygonscan.com",
+    creationFeeNative: "5",
+  },
+  {
+    id: "arbitrum-42161",
+    name: "Arbitrum One",
+    chainId: 42161,
+    rpcUrl: "https://arbitrum-one-rpc.publicnode.com",
+    currencyName: "Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://arbiscan.io",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "base-8453",
+    name: "Base",
+    chainId: 8453,
+    rpcUrl: "https://base-rpc.publicnode.com",
+    currencyName: "Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://basescan.org",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "optimism-10",
+    name: "OP Mainnet",
+    chainId: 10,
+    rpcUrl: "https://optimism-rpc.publicnode.com",
+    currencyName: "Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://optimistic.etherscan.io",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "avalanche-43114",
+    name: "Avalanche C-Chain",
+    chainId: 43114,
+    rpcUrl: "https://avalanche-c-chain-rpc.publicnode.com",
+    currencyName: "AVAX",
+    currencySymbol: "AVAX",
+    decimals: 18,
+    explorerUrl: "https://snowtrace.io",
+    creationFeeNative: "0.1",
+  },
+  {
+    id: "fantom-250",
+    name: "Fantom Opera",
+    chainId: 250,
+    rpcUrl: "https://fantom-rpc.publicnode.com",
+    currencyName: "FTM",
+    currencySymbol: "FTM",
+    decimals: 18,
+    explorerUrl: "https://ftmscan.com",
+    creationFeeNative: "5",
+  },
+  {
+    id: "linea-59144",
+    name: "Linea",
+    chainId: 59144,
+    rpcUrl: "https://rpc.linea.build",
+    currencyName: "Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://lineascan.build",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "scroll-534352",
+    name: "Scroll",
+    chainId: 534352,
+    rpcUrl: "https://rpc.scroll.io",
+    currencyName: "Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://scrollscan.com",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "sepolia-11155111",
+    name: "Ethereum Sepolia",
+    chainId: 11155111,
+    rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
+    currencyName: "Sepolia Ether",
+    currencySymbol: "ETH",
+    decimals: 18,
+    explorerUrl: "https://sepolia.etherscan.io",
+    creationFeeNative: "0.002",
+  },
+  {
+    id: "bsc-testnet-97",
+    name: "BNB Testnet",
+    chainId: 97,
+    rpcUrl: "https://bsc-testnet-rpc.publicnode.com",
+    currencyName: "tBNB",
+    currencySymbol: "tBNB",
+    decimals: 18,
+    explorerUrl: "https://testnet.bscscan.com",
+    creationFeeNative: "0.01",
+  },
+  {
+    id: "polygon-amoy-80002",
+    name: "Polygon Amoy",
+    chainId: 80002,
+    rpcUrl: "https://rpc-amoy.polygon.technology",
+    currencyName: "POL",
+    currencySymbol: "POL",
+    decimals: 18,
+    explorerUrl: "https://amoy.polygonscan.com",
+    creationFeeNative: "0.5",
   },
 ];
+
+export function resolveCreationFee(
+  chainId: number | null | undefined,
+  walletAddress: string | null | undefined,
+  networks: NetworkConfig[]
+): {
+  isOwnerExempt: boolean;
+  feeNative: string;
+  feeWei: bigint;
+  symbol: string;
+  networkName: string;
+} {
+  const matched = networks.find((n) => n.chainId === chainId);
+  const symbol = matched?.currencySymbol ?? "ETH";
+  const networkName = matched?.name ?? (chainId ? `EVM Chain ${chainId}` : "TataService Blockchain");
+
+  if (isOwnerWallet(walletAddress)) {
+    return {
+      isOwnerExempt: true,
+      feeNative: "0",
+      feeWei: 0n,
+      symbol,
+      networkName,
+    };
+  }
+
+  const feeNative = matched?.creationFeeNative ?? (chainId === 810161 ? "5" : "0");
+  let feeWei = 0n;
+  try {
+    feeWei = Number(feeNative) > 0 ? parseEther(feeNative) : 0n;
+  } catch {
+    feeWei = 0n;
+  }
+
+  return {
+    isOwnerExempt: false,
+    feeNative,
+    feeWei,
+    symbol,
+    networkName,
+  };
+}
 
 export function toChainIdHex(chainId: number): string {
   return `0x${chainId.toString(16)}`;

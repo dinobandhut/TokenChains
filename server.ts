@@ -30,9 +30,18 @@ const ALLOWED_RPC_HOSTS = new Set<string>([
   "tokenchains.duckdns.org",
   "ethereum-sepolia-rpc.publicnode.com",
   "ethereum-rpc.publicnode.com",
-  "rpc.ankr.com",
+  "arbitrum-one-rpc.publicnode.com",
+  "base-rpc.publicnode.com",
+  "optimism-rpc.publicnode.com",
+  "avalanche-c-chain-rpc.publicnode.com",
+  "fantom-rpc.publicnode.com",
   "polygon-bor-rpc.publicnode.com",
   "bsc-rpc.publicnode.com",
+  "bsc-testnet-rpc.publicnode.com",
+  "rpc.linea.build",
+  "rpc.scroll.io",
+  "rpc-amoy.polygon.technology",
+  "rpc.ankr.com",
 ]);
 
 function validatePublicRpcUrl(rawUrl: string): URL | null {

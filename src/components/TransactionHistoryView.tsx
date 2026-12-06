@@ -22,6 +22,7 @@ interface TransactionHistoryViewProps {
 const FILTER_TABS: Array<{ id: "all" | TransactionType; label: string }> = [
   { id: "all", label: "All" },
   { id: "deploy", label: "Deploy" },
+  { id: "fee", label: "Fee" },
   { id: "mint", label: "Mint" },
   { id: "burn", label: "Burn" },
   { id: "transfer", label: "Transfer" },

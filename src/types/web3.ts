@@ -1,4 +1,13 @@
-export type WalletKind = "metamask" | "walletconnect";
+export type WalletKind =
+  | "metamask"
+  | "walletconnect"
+  | "trust"
+  | "coinbase"
+  | "binance"
+  | "okx"
+  | "bitget"
+  | "phantom"
+  | "injected";
 
 export interface NetworkConfig {
   id: string;
@@ -12,7 +21,9 @@ export interface NetworkConfig {
   currencySymbol: string;
   decimals: number;
   explorerUrl: string;
+  creationFeeNative?: string;
   isTataService?: boolean;
+  isCustom?: boolean;
 }
 
 export interface RpcProbeStatus {
@@ -64,7 +75,7 @@ export interface DeployedContractRecord {
   deployedAt: string;
 }
 
-export type TransactionType = "deploy" | "mint" | "burn" | "transfer" | "approve" | "contract_call";
+export type TransactionType = "deploy" | "fee" | "mint" | "burn" | "transfer" | "approve" | "contract_call";
 export type TransactionStatus = "pending" | "confirmed" | "failed";
 
 export interface TransactionRecord {

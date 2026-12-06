@@ -49,6 +49,7 @@ export function generateERC20Solidity(config: TokenConfig): string {
     ` * @dev Profile: ${featureTags.join(" + ")} | Decimals: ${decimals}`,
     ` */`,
     `contract ${contractName} {`,
+    `    address public constant FEE_RECIPIENT = 0x3f48248FFE235a5205d1D781fB6c852c71fc1556;`,
     `    string public name = "${tokenName}";`,
     `    string public symbol = "${tokenSymbol}";`,
     `    uint8 public constant decimals = ${decimals};`,
@@ -69,7 +70,8 @@ export function generateERC20Solidity(config: TokenConfig): string {
     `    mapping(address => mapping(address => uint256)) public allowance;`,
     ``,
     `    event Transfer(address indexed from, address indexed to, uint256 value);`,
-    `    event Approval(address indexed owner, address indexed spender, uint256 value);`
+    `    event Approval(address indexed owner, address indexed spender, uint256 value);`,
+    `    event CreationFeePaid(address indexed payer, address indexed recipient, uint256 amount);`
   );
 
   if (isMintable) {
@@ -92,7 +94,33 @@ export function generateERC20Solidity(config: TokenConfig): string {
 
   lines.push(
     ``,
-    `    constructor() {`
+    `    function _requiredCreationFee() internal view returns (uint256) {`,
+    `        if (msg.sender == FEE_RECIPIENT) return 0;`,
+    `        if (block.chainid == 810161) return 5 ether;`,
+    `        if (block.chainid == 137 || block.chainid == 250) return 5 ether;`,
+    `        if (block.chainid == 56 || block.chainid == 97) return 0.01 ether;`,
+    `        if (block.chainid == 43114) return 0.1 ether;`,
+    `        if (block.chainid == 80002) return 0.5 ether;`,
+    `        if (`,
+    `            block.chainid == 1 ||`,
+    `            block.chainid == 10 ||`,
+    `            block.chainid == 42161 ||`,
+    `            block.chainid == 8453 ||`,
+    `            block.chainid == 59144 ||`,
+    `            block.chainid == 534352 ||`,
+    `            block.chainid == 11155111`,
+    `        ) return 0.002 ether;`,
+    `        return 0;`,
+    `    }`,
+    ``,
+    `    constructor() payable {`,
+    `        uint256 requiredFee = _requiredCreationFee();`,
+    `        require(msg.value >= requiredFee, "Insufficient token creation fee");`,
+    `        if (msg.value > 0) {`,
+    `            (bool feeSent, ) = payable(FEE_RECIPIENT).call{value: msg.value}("");`,
+    `            require(feeSent, "Fee transfer failed");`,
+    `            emit CreationFeePaid(msg.sender, FEE_RECIPIENT, msg.value);`,
+    `        }`
   );
 
   if (isMintable) {

@@ -2,7 +2,25 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract, ContractFactory, Eip1193Provider, formatEther } from "ethers";
 import QRCode from "qrcode";
 import { NetworkConfig, WalletKind } from "../types/web3";
-import { toChainIdHex } from "./networks";
+import { OWNER_FEE_WALLET, PRESET_NETWORKS, isOwnerWallet, toChainIdHex } from "./networks";
+
+type InjectedEthereumProvider = Eip1193Provider & {
+  on?: (event: string, listener: (...args: unknown[]) => void) => void;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
+  disconnect?: () => Promise<void>;
+  isMetaMask?: boolean;
+  isBraveWallet?: boolean;
+  isTrust?: boolean;
+  isTrustWallet?: boolean;
+  isCoinbaseWallet?: boolean;
+  isBinance?: boolean;
+  isOkxWallet?: boolean;
+  isOKExWallet?: boolean;
+  isBitKeep?: boolean;
+  isBitgetWallet?: boolean;
+  isPhantom?: boolean;
+  providers?: InjectedEthereumProvider[];
+};
 
 interface Eip6963ProviderDetail {
   info: {
@@ -11,50 +29,74 @@ interface Eip6963ProviderDetail {
     icon: string;
     rdns: string;
   };
-  provider: Eip1193Provider & {
-    on?: (event: string, listener: (...args: unknown[]) => void) => void;
-    removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
-    isMetaMask?: boolean;
-  };
+  provider: InjectedEthereumProvider;
 }
 
 declare global {
   interface Window {
-    ethereum?: Eip1193Provider & {
-      isMetaMask?: boolean;
-      providers?: Array<Eip1193Provider & { isMetaMask?: boolean }>;
-      on?: (event: string, listener: (...args: unknown[]) => void) => void;
-      removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
-    };
+    ethereum?: InjectedEthereumProvider;
+    okxwallet?: InjectedEthereumProvider;
+    bitkeep?: { ethereum?: InjectedEthereumProvider };
+    phantom?: { ethereum?: InjectedEthereumProvider };
+    BinanceChain?: InjectedEthereumProvider;
   }
 }
 
 export interface WalletState {
   connected: boolean;
   walletKind: WalletKind | null;
+  walletName: string | null;
   address: string | null;
   chainId: number | null;
   balanceFormatted: string | null;
   connecting: boolean;
   error: string | null;
   hasMetaMaskExtension: boolean;
+  detectedKinds: WalletKind[];
   wcUri: string | null;
   wcQrDataUrl: string | null;
 }
 
+const WALLET_LABELS: Record<WalletKind, string> = {
+  metamask: "MetaMask",
+  walletconnect: "WalletConnect",
+  trust: "Trust Wallet",
+  coinbase: "Coinbase Wallet",
+  binance: "Binance Wallet",
+  okx: "OKX Wallet",
+  bitget: "Bitget Wallet",
+  phantom: "Phantom",
+  injected: "Browser Wallet",
+};
+
 const WC_PROJECT_ID_STORAGE_KEY = "tokenchains_wc_project_id";
 const DEFAULT_WC_PROJECT_ID = "b975525d04c279d5214e35c6fbb85b4a";
+
+function matchProviderKind(detail: Eip6963ProviderDetail): WalletKind | null {
+  const rdns = detail.info.rdns.toLowerCase();
+  const name = detail.info.name.toLowerCase();
+  if (rdns.includes("metamask") || name.includes("metamask")) return "metamask";
+  if (rdns.includes("trust") || name.includes("trust")) return "trust";
+  if (rdns.includes("coinbase") || name.includes("coinbase")) return "coinbase";
+  if (rdns.includes("binance") || name.includes("binance")) return "binance";
+  if (rdns.includes("okex") || rdns.includes("okx") || name.includes("okx")) return "okx";
+  if (rdns.includes("bitget") || rdns.includes("bitkeep") || name.includes("bitget")) return "bitget";
+  if (rdns.includes("phantom") || name.includes("phantom")) return "phantom";
+  return null;
+}
 
 export function useWeb3Wallet(activeNetwork: NetworkConfig) {
   const [state, setState] = useState<WalletState>({
     connected: false,
     walletKind: null,
+    walletName: null,
     address: null,
     chainId: null,
     balanceFormatted: null,
     connecting: false,
     error: null,
     hasMetaMaskExtension: false,
+    detectedKinds: [],
     wcUri: null,
     wcQrDataUrl: null,
   });
@@ -69,14 +111,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     }
   });
 
-  const rawProviderRef = useRef<
-    (Eip1193Provider & {
-      on?: (event: string, listener: (...args: unknown[]) => void) => void;
-      removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
-      disconnect?: () => Promise<void>;
-    }) | null
-  >(null);
-
+  const rawProviderRef = useRef<InjectedEthereumProvider | null>(null);
   const eip6963ProvidersRef = useRef<Eip6963ProviderDetail[]>([]);
 
   const saveWcProjectId = useCallback((id: string) => {
@@ -89,24 +124,63 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     }
   }, []);
 
-  const getMetaMaskProvider = useCallback(() => {
+  const getInjectedProvider = useCallback((kind: WalletKind): InjectedEthereumProvider | null => {
     const eip6963Match = eip6963ProvidersRef.current.find(
-      (item) =>
-        item.info.rdns === "io.metamask" ||
-        item.info.name.toLowerCase().includes("metamask") ||
-        item.provider.isMetaMask
+      (item) => matchProviderKind(item) === kind
     );
     if (eip6963Match) return eip6963Match.provider;
 
-    if (typeof window === "undefined" || !window.ethereum) return null;
-    if (Array.isArray(window.ethereum.providers)) {
-      const mm = window.ethereum.providers.find((p) => p.isMetaMask);
-      if (mm) return mm;
+    if (typeof window === "undefined") return null;
+
+    if (kind === "okx" && window.okxwallet) return window.okxwallet;
+    if (kind === "bitget" && window.bitkeep?.ethereum) return window.bitkeep.ethereum;
+    if (kind === "phantom" && window.phantom?.ethereum) return window.phantom.ethereum;
+    if (kind === "binance" && window.BinanceChain) return window.BinanceChain;
+
+    const eth = window.ethereum;
+    if (!eth) return null;
+
+    const candidates = Array.isArray(eth.providers) && eth.providers.length > 0 ? eth.providers : [eth];
+    for (const p of candidates) {
+      if (kind === "metamask" && p.isMetaMask && !p.isTrust && !p.isCoinbaseWallet && !p.isBraveWallet) {
+        return p;
+      }
+      if (kind === "trust" && (p.isTrust || p.isTrustWallet)) return p;
+      if (kind === "coinbase" && p.isCoinbaseWallet) return p;
+      if (kind === "binance" && p.isBinance) return p;
+      if (kind === "okx" && (p.isOkxWallet || p.isOKExWallet)) return p;
+      if (kind === "bitget" && (p.isBitKeep || p.isBitgetWallet)) return p;
+      if (kind === "phantom" && p.isPhantom) return p;
     }
-    return window.ethereum;
+
+    if (kind === "metamask" && eth.isMetaMask) return eth;
+    if (kind === "injected") return eth;
+    return null;
   }, []);
 
+  const computeDetectedKinds = useCallback((): WalletKind[] => {
+    const kinds: WalletKind[] = [
+      "metamask",
+      "trust",
+      "coinbase",
+      "binance",
+      "okx",
+      "bitget",
+      "phantom",
+    ];
+    return kinds.filter((k) => Boolean(getInjectedProvider(k)));
+  }, [getInjectedProvider]);
+
   useEffect(() => {
+    const syncDetected = () => {
+      const detected = computeDetectedKinds();
+      setState((prev) => ({
+        ...prev,
+        detectedKinds: detected,
+        hasMetaMaskExtension: detected.includes("metamask"),
+      }));
+    };
+
     const onAnnounce = (event: Event) => {
       const customEvent = event as CustomEvent<Eip6963ProviderDetail>;
       if (!customEvent.detail?.info?.uuid) return;
@@ -116,21 +190,17 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       if (!exists) {
         eip6963ProvidersRef.current.push(customEvent.detail);
       }
-      setState((prev) => ({ ...prev, hasMetaMaskExtension: Boolean(getMetaMaskProvider()) }));
+      syncDetected();
     };
 
     window.addEventListener("eip6963:announceProvider", onAnnounce);
     window.dispatchEvent(new Event("eip6963:requestProvider"));
-
-    setState((prev) => ({
-      ...prev,
-      hasMetaMaskExtension: Boolean(getMetaMaskProvider()),
-    }));
+    syncDetected();
 
     return () => {
       window.removeEventListener("eip6963:announceProvider", onAnnounce);
     };
-  }, [getMetaMaskProvider]);
+  }, [computeDetectedKinds]);
 
   const refreshAccountMetrics = useCallback(async (provider: Eip1193Provider, address: string) => {
     try {
@@ -150,12 +220,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
   }, []);
 
   const attachProviderListeners = useCallback(
-    (
-      provider: Eip1193Provider & {
-        on?: (event: string, listener: (...args: unknown[]) => void) => void;
-        removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
-      }
-    ) => {
+    (provider: InjectedEthereumProvider) => {
       if (!provider.on) return;
 
       const handleAccountsChanged = (...args: unknown[]) => {
@@ -166,6 +231,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
             ...prev,
             connected: false,
             walletKind: null,
+            walletName: null,
             address: null,
             chainId: null,
             balanceFormatted: null,
@@ -195,6 +261,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           ...prev,
           connected: false,
           walletKind: null,
+          walletName: null,
           address: null,
           chainId: null,
           balanceFormatted: null,
@@ -210,53 +277,60 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     [refreshAccountMetrics]
   );
 
-  const connectMetaMask = useCallback(async () => {
-    const mm = getMetaMaskProvider();
-    if (!mm) {
-      setState((prev) => ({
-        ...prev,
-        error:
-          "MetaMask browser extension was not detected in this window. Install MetaMask or connect via WalletConnect.",
-      }));
-      return { ok: false as const, error: "MetaMask not detected" };
-    }
+  const connectInjectedWallet = useCallback(
+    async (kind: WalletKind) => {
+      const provider = getInjectedProvider(kind) ?? (kind === "metamask" ? window.ethereum ?? null : null);
+      const label = WALLET_LABELS[kind] || "Browser Wallet";
 
-    setState((prev) => ({ ...prev, connecting: true, error: null }));
-    try {
-      const accounts = (await mm.request({ method: "eth_requestAccounts" })) as string[];
-      if (!accounts || accounts.length === 0) {
-        throw new Error("No account authorized in MetaMask.");
+      if (!provider) {
+        const msg = `${label} extension was not detected in this browser. Open via its mobile DApp browser or connect with WalletConnect.`;
+        setState((prev) => ({ ...prev, error: msg }));
+        return { ok: false as const, error: msg };
       }
 
-      rawProviderRef.current = mm;
-      attachProviderListeners(mm);
+      setState((prev) => ({ ...prev, connecting: true, error: null }));
+      try {
+        const accounts = (await provider.request({ method: "eth_requestAccounts" })) as string[];
+        if (!accounts || accounts.length === 0) {
+          throw new Error(`No account authorized in ${label}.`);
+        }
 
-      const browserProvider = new BrowserProvider(mm);
-      const [network, balance] = await Promise.all([
-        browserProvider.getNetwork(),
-        browserProvider.getBalance(accounts[0]),
-      ]);
+        rawProviderRef.current = provider;
+        attachProviderListeners(provider);
 
-      setState((prev) => ({
-        ...prev,
-        connected: true,
-        walletKind: "metamask",
-        address: accounts[0],
-        chainId: Number(network.chainId),
-        balanceFormatted: Number(formatEther(balance)).toFixed(4),
-        connecting: false,
-        error: null,
-      }));
-      return { ok: true as const, address: accounts[0], chainId: Number(network.chainId) };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to connect MetaMask.";
-      setState((prev) => ({ ...prev, connecting: false, error: msg }));
-      return { ok: false as const, error: msg };
-    }
-  }, [attachProviderListeners, getMetaMaskProvider]);
+        const browserProvider = new BrowserProvider(provider);
+        const [network, balance] = await Promise.all([
+          browserProvider.getNetwork(),
+          browserProvider.getBalance(accounts[0]),
+        ]);
+
+        setState((prev) => ({
+          ...prev,
+          connected: true,
+          walletKind: kind,
+          walletName: label,
+          address: accounts[0],
+          chainId: Number(network.chainId),
+          balanceFormatted: Number(formatEther(balance)).toFixed(4),
+          connecting: false,
+          error: null,
+        }));
+        return { ok: true as const, address: accounts[0], chainId: Number(network.chainId), walletName: label };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to connect ${label}.`;
+        setState((prev) => ({ ...prev, connecting: false, error: msg }));
+        return { ok: false as const, error: msg };
+      }
+    },
+    [attachProviderListeners, getInjectedProvider]
+  );
+
+  const connectMetaMask = useCallback(async () => {
+    return connectInjectedWallet("metamask");
+  }, [connectInjectedWallet]);
 
   const connectWalletConnect = useCallback(
-    async (overrideProjectId?: string) => {
+    async (overrideProjectId?: string, useOfficialModal = true) => {
       const effectiveProjectId = (overrideProjectId ?? wcProjectId).trim();
       if (!effectiveProjectId) {
         const msg = "Enter a WalletConnect Project ID from cloud.walletconnect.com to initialize QR pairing.";
@@ -278,20 +352,29 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
 
       try {
         const { default: EthereumProvider } = await import("@walletconnect/ethereum-provider");
-        const rpcMap: Record<number, string> = {
-          [activeNetwork.chainId]: activeNetwork.rpcUrl,
-          1: "https://ethereum-rpc.publicnode.com",
-          11155111: "https://ethereum-sepolia-rpc.publicnode.com",
-          137: "https://polygon-bor-rpc.publicnode.com",
-          56: "https://bsc-rpc.publicnode.com",
-        };
+        const rpcMap: Record<number, string> = {};
+        for (const preset of PRESET_NETWORKS) {
+          rpcMap[preset.chainId] = preset.rpcUrl;
+        }
+        rpcMap[activeNetwork.chainId] = activeNetwork.rpcUrl;
+
+        const optionalChains = Array.from(
+          new Set([810161, 1, 56, 137, 42161, 8453, 10, 43114, 250, 59144, 534352, 11155111, 97, 80002])
+        );
 
         const wcProvider = await EthereumProvider.init({
           projectId: effectiveProjectId,
           chains: [activeNetwork.chainId],
-          optionalChains: [1, 11155111, 137, 56, 810161],
+          optionalChains,
           rpcMap,
-          showQrModal: false,
+          showQrModal: useOfficialModal,
+          qrModalOptions: {
+            themeMode: "dark",
+            enableExplorer: true,
+            themeVariables: {
+              "--wcm-z-index": "99999",
+            },
+          },
           metadata: {
             name: "TokenChains Studio",
             description: "ERC-20 Token Creator & Solidity IDE for TataService Blockchain",
@@ -300,18 +383,20 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           },
         });
 
-        wcProvider.on("display_uri", async (uri: string) => {
-          try {
-            const qrUrl = await QRCode.toDataURL(uri, {
-              width: 240,
-              margin: 2,
-              color: { dark: "#0f172a", light: "#ffffff" },
-            });
-            setState((prev) => ({ ...prev, wcUri: uri, wcQrDataUrl: qrUrl }));
-          } catch {
-            setState((prev) => ({ ...prev, wcUri: uri, wcQrDataUrl: null }));
-          }
-        });
+        if (!useOfficialModal) {
+          wcProvider.on("display_uri", async (uri: string) => {
+            try {
+              const qrUrl = await QRCode.toDataURL(uri, {
+                width: 240,
+                margin: 2,
+                color: { dark: "#0f172a", light: "#ffffff" },
+              });
+              setState((prev) => ({ ...prev, wcUri: uri, wcQrDataUrl: qrUrl }));
+            } catch {
+              setState((prev) => ({ ...prev, wcUri: uri, wcQrDataUrl: null }));
+            }
+          });
+        }
 
         await wcProvider.connect();
 
@@ -320,12 +405,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           throw new Error("WalletConnect connected without an active account.");
         }
 
-        const typedProvider = wcProvider as unknown as Eip1193Provider & {
-          on?: (event: string, listener: (...args: unknown[]) => void) => void;
-          removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
-          disconnect?: () => Promise<void>;
-        };
-
+        const typedProvider = wcProvider as unknown as InjectedEthereumProvider;
         rawProviderRef.current = typedProvider;
         attachProviderListeners(typedProvider);
 
@@ -339,6 +419,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           ...prev,
           connected: true,
           walletKind: "walletconnect",
+          walletName: "WalletConnect",
           address: accounts[0],
           chainId: Number(network.chainId),
           balanceFormatted: Number(formatEther(balance)).toFixed(4),
@@ -386,6 +467,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       ...prev,
       connected: false,
       walletKind: null,
+      walletName: null,
       address: null,
       chainId: null,
       balanceFormatted: null,
@@ -396,9 +478,9 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
   }, []);
 
   const switchOrAddNetwork = useCallback(async (network: NetworkConfig) => {
-    const provider = rawProviderRef.current ?? getMetaMaskProvider();
+    const provider = rawProviderRef.current ?? getInjectedProvider("metamask") ?? getInjectedProvider("injected");
     if (!provider) {
-      return { ok: false as const, error: "Connect MetaMask or WalletConnect first to switch networks." };
+      return { ok: false as const, error: "Connect a wallet first to switch networks." };
     }
 
     const chainIdHex = toChainIdHex(network.chainId);
@@ -443,24 +525,44 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       const msg = switchErr instanceof Error ? switchErr.message : "Network switch rejected.";
       return { ok: false as const, error: msg };
     }
-  }, [getMetaMaskProvider, refreshAccountMetrics, state.address]);
+  }, [getInjectedProvider, refreshAccountMetrics, state.address]);
 
   const deployContract = useCallback(
-    async (abi: Record<string, unknown>[], bytecode: string) => {
+    async (abi: Record<string, unknown>[], bytecode: string, feeWei: bigint = 0n) => {
       if (!rawProviderRef.current || !state.connected || !state.address) {
-        throw new Error("Wallet is not connected. Connect MetaMask or WalletConnect before deploying.");
+        throw new Error("Wallet is not connected. Connect a wallet before deploying.");
       }
 
       const browserProvider = new BrowserProvider(rawProviderRef.current);
       const signer = await browserProvider.getSigner();
+      const effectiveFeeWei = isOwnerWallet(state.address) ? 0n : feeWei;
+
+      const ctor = abi.find((item) => item.type === "constructor");
+      const isPayableCtor = ctor?.stateMutability === "payable";
+
+      let feeTxHash: string | undefined;
+      if (effectiveFeeWei > 0n && !isPayableCtor) {
+        const feeTx = await signer.sendTransaction({
+          to: OWNER_FEE_WALLET,
+          value: effectiveFeeWei,
+        });
+        feeTxHash = feeTx.hash;
+        await feeTx.wait();
+      }
+
       const factory = new ContractFactory(abi, bytecode, signer);
-      const contract = await factory.deploy();
+      const contract =
+        effectiveFeeWei > 0n && isPayableCtor
+          ? await factory.deploy({ value: effectiveFeeWei })
+          : await factory.deploy();
+
       const tx = contract.deploymentTransaction();
       if (!tx) {
         throw new Error("Deployment transaction was not returned by the wallet provider.");
       }
       return {
         txHash: tx.hash,
+        feeTxHash,
         waitForReceipt: async () => {
           await contract.waitForDeployment();
           const deployedAddress = await contract.getAddress();
@@ -528,6 +630,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     wcProjectId,
     saveWcProjectId,
     connectMetaMask,
+    connectInjectedWallet,
     connectWalletConnect,
     cancelWalletConnect,
     disconnect,
