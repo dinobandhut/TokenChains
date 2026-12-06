@@ -77,6 +77,46 @@ const STANDARD_ERC20_INTERACT_ABI: Record<string, unknown>[] = [
   },
 ];
 
+interface AbiParam {
+  name?: string;
+  type: string;
+}
+
+interface AbiItem {
+  type?: string;
+  name?: string;
+  stateMutability?: string;
+  inputs?: AbiParam[];
+  outputs?: AbiParam[];
+}
+
+function parseSolidityArg(raw: string, solidityType: string, label: string): unknown {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`Parameter "${label}" (${solidityType}) is required.`);
+  }
+  if (solidityType === "bool") {
+    if (trimmed.toLowerCase() === "true" || trimmed === "1") return true;
+    if (trimmed.toLowerCase() === "false" || trimmed === "0") return false;
+    throw new Error(`Parameter "${label}" must be true or false.`);
+  }
+  if (solidityType.endsWith("]") || solidityType === "tuple") {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      throw new Error(`Parameter "${label}" (${solidityType}) must be valid JSON.`);
+    }
+  }
+  if (/^u?int(\d+)?$/.test(solidityType)) {
+    try {
+      return BigInt(trimmed);
+    } catch {
+      throw new Error(`Parameter "${label}" (${solidityType}) must be an integer.`);
+    }
+  }
+  return trimmed;
+}
+
 interface DeployInteractViewProps {
   wallet: WalletState;
   activeNetwork: NetworkConfig;
@@ -88,7 +128,7 @@ interface DeployInteractViewProps {
   selectedDeployedId: string | null;
   onSelectDeployedId: (id: string) => void;
   onAddLoadedContract: (record: DeployedContractRecord) => void;
-  onDeploy: (contract: CompiledContract) => Promise<void>;
+  onDeploy: (contract: CompiledContract, constructorArgs?: unknown[]) => Promise<void>;
   deploying: boolean;
   onExecuteMethod: (params: {
     contract: DeployedContractRecord;
@@ -97,6 +137,7 @@ interface DeployInteractViewProps {
     isWrite: boolean;
     valueSummary?: string;
     toAddress?: string;
+    payableValueWei?: bigint;
   }) => Promise<unknown>;
   onOpenWalletModal: () => void;
   onSwitchNetwork: () => Promise<void>;
@@ -142,7 +183,19 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
   const [mintAmount, setMintAmount] = useState("500");
   const [burnAmount, setBurnAmount] = useState("50");
 
+  const [constructorInputsState, setConstructorInputsState] = useState<Record<number, string>>({});
+  const [deployInputError, setDeployInputError] = useState<string | null>(null);
+  const [selectedCustomFn, setSelectedCustomFn] = useState<string>("");
+  const [customFnInputs, setCustomFnInputs] = useState<Record<number, string>>({});
+  const [customPayableValue, setCustomPayableValue] = useState<string>("");
+
   const activeCompiled = compiledContracts[selectedContractIndex] ?? null;
+  const constructorParams = useMemo<AbiParam[]>(() => {
+    if (!activeCompiled) return [];
+    const ctor = activeCompiled.abi.find((item) => item.type === "constructor") as AbiItem | undefined;
+    return Array.isArray(ctor?.inputs) ? ctor.inputs : [];
+  }, [activeCompiled]);
+
   const activeDeployed =
     deployedContracts.find((c) => c.id === selectedDeployedId) ?? deployedContracts[0] ?? null;
 
@@ -156,6 +209,20 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
     }
     return names;
   }, [activeDeployed]);
+
+  const customAbiFunctions = useMemo<AbiItem[]>(() => {
+    if (!activeDeployed) return [];
+    return (activeDeployed.abi as AbiItem[]).filter(
+      (item) => item.type === "function" && typeof item.name === "string"
+    );
+  }, [activeDeployed]);
+
+  const activeCustomFnItem = useMemo<AbiItem | null>(() => {
+    if (customAbiFunctions.length === 0) return null;
+    return (
+      customAbiFunctions.find((fn) => fn.name === selectedCustomFn) ?? customAbiFunctions[0]
+    );
+  }, [customAbiFunctions, selectedCustomFn]);
 
   const chainMismatch =
     wallet.connected && wallet.chainId !== null && wallet.chainId !== activeNetwork.chainId;
@@ -392,13 +459,76 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
                         </span>
                       </div>
                     </div>
+                    {constructorParams.length > 0 && (
+                      <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-3.5 space-y-2.5">
+                        <div className="text-xs font-semibold text-slate-200">
+                          Constructor Arguments ({constructorParams.length})
+                        </div>
+                        {constructorParams.map((param, idx) => {
+                          const label = param.name || `arg${idx}`;
+                          return (
+                            <div key={`${label}-${idx}`}>
+                              <label
+                                htmlFor={`ctor-arg-${idx}`}
+                                className="block font-mono text-[11px] text-slate-400 mb-1"
+                              >
+                                {label} ({param.type})
+                              </label>
+                              <input
+                                id={`ctor-arg-${idx}`}
+                                type="text"
+                                value={constructorInputsState[idx] ?? ""}
+                                onChange={(e) => {
+                                  setDeployInputError(null);
+                                  setConstructorInputsState((prev) => ({
+                                    ...prev,
+                                    [idx]: e.target.value,
+                                  }));
+                                }}
+                                placeholder={
+                                  param.type === "address"
+                                    ? "0x..."
+                                    : param.type === "bool"
+                                      ? "true / false"
+                                      : `Enter ${param.type}`
+                                }
+                                className="w-full rounded-lg border border-slate-700 bg-[#111827] px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {deployInputError && (
+                      <div className="rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-200">
+                        {deployInputError}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 <button
                   type="button"
                   disabled={!wallet.connected || !activeCompiled || deploying}
-                  onClick={() => activeCompiled && void onDeploy(activeCompiled)}
+                  onClick={() => {
+                    if (!activeCompiled) return;
+                    setDeployInputError(null);
+                    try {
+                      const parsedArgs = constructorParams.map((param, idx) =>
+                        parseSolidityArg(
+                          constructorInputsState[idx] ?? "",
+                          param.type,
+                          param.name || `arg${idx}`
+                        )
+                      );
+                      void onDeploy(activeCompiled, parsedArgs);
+                    } catch (err) {
+                      setDeployInputError(
+                        err instanceof Error ? err.message : "Invalid constructor arguments."
+                      );
+                    }
+                  }}
                   className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   {deploying ? (
@@ -712,6 +842,134 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
                       className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
                     >
                       Approve
+                    </button>
+                  </div>
+                )}
+
+                {customAbiFunctions.length > 0 && activeCustomFnItem && (
+                  <div className="border-t border-slate-800/80 pt-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-slate-300">
+                        All Contract ABI Methods ({customAbiFunctions.length})
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {activeCustomFnItem.stateMutability === "view" ||
+                        activeCustomFnItem.stateMutability === "pure"
+                          ? "Read Call"
+                          : activeCustomFnItem.stateMutability === "payable"
+                            ? "Payable Write Tx"
+                            : "Write Tx"}
+                      </span>
+                    </div>
+
+                    <select
+                      value={activeCustomFnItem.name}
+                      onChange={(e) => {
+                        setSelectedCustomFn(e.target.value);
+                        setCustomFnInputs({});
+                        setCustomPayableValue("");
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      {customAbiFunctions.map((fn, idx) => (
+                        <option key={`${fn.name}-${idx}`} value={fn.name}>
+                          {fn.name}({(fn.inputs ?? []).map((p) => `${p.type} ${p.name || ""}`.trim()).join(", ")}) ·{" "}
+                          {fn.stateMutability || "nonpayable"}
+                        </option>
+                      ))}
+                    </select>
+
+                    {(activeCustomFnItem.inputs ?? []).map((param, idx) => {
+                      const label = param.name || `arg${idx}`;
+                      return (
+                        <input
+                          key={`${activeCustomFnItem.name}-${label}-${idx}`}
+                          type="text"
+                          value={customFnInputs[idx] ?? ""}
+                          onChange={(e) =>
+                            setCustomFnInputs((prev) => ({ ...prev, [idx]: e.target.value }))
+                          }
+                          placeholder={`${label} (${param.type})`}
+                          className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                        />
+                      );
+                    })}
+
+                    {activeCustomFnItem.stateMutability === "payable" && (
+                      <input
+                        type="text"
+                        value={customPayableValue}
+                        onChange={(e) => setCustomPayableValue(e.target.value)}
+                        placeholder={`Native value in ${activeNetwork.currencySymbol} (optional, e.g. 0.1)`}
+                        className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                      />
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!wallet.connected || busyAction === `abi-${activeCustomFnItem.name}`}
+                      onClick={async () => {
+                        const fnName = activeCustomFnItem.name!;
+                        const isReadOnly =
+                          activeCustomFnItem.stateMutability === "view" ||
+                          activeCustomFnItem.stateMutability === "pure";
+                        setBusyAction(`abi-${fnName}`);
+                        if (isReadOnly) setReadOutput(null);
+                        else setWriteFeedback(null);
+
+                        try {
+                          const parsedArgs = (activeCustomFnItem.inputs ?? []).map((p, idx) =>
+                            parseSolidityArg(
+                              customFnInputs[idx] ?? "",
+                              p.type,
+                              p.name || `arg${idx}`
+                            )
+                          );
+                          const payableWei =
+                            !isReadOnly &&
+                            activeCustomFnItem.stateMutability === "payable" &&
+                            customPayableValue.trim()
+                              ? parseUnits(customPayableValue.trim(), activeNetwork.decimals || 18)
+                              : undefined;
+
+                          const res = await onExecuteMethod({
+                            contract: activeDeployed,
+                            methodName: fnName,
+                            args: parsedArgs,
+                            isWrite: !isReadOnly,
+                            valueSummary: customPayableValue.trim()
+                              ? `${customPayableValue.trim()} ${activeNetwork.currencySymbol}`
+                              : undefined,
+                            payableValueWei: payableWei,
+                          });
+
+                          if (isReadOnly) {
+                            const formatted =
+                              typeof res === "bigint"
+                                ? res.toString()
+                                : Array.isArray(res)
+                                  ? JSON.stringify(res, (_k, v) =>
+                                      typeof v === "bigint" ? v.toString() : v
+                                    )
+                                  : String(res);
+                            setReadOutput(`${fnName}() -> ${formatted}`);
+                          } else {
+                            setWriteFeedback(`${fnName}() transaction submitted.`);
+                          }
+                        } catch (err) {
+                          setWriteFeedback(
+                            err instanceof Error ? err.message : `Failed calling ${fnName}()`
+                          );
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      className="rounded-lg border border-blue-500/40 bg-blue-600/15 px-4 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-600/25 disabled:opacity-50 transition-colors"
+                    >
+                      {activeCustomFnItem.stateMutability === "view" ||
+                      activeCustomFnItem.stateMutability === "pure"
+                        ? `Call ${activeCustomFnItem.name}()`
+                        : `Transact ${activeCustomFnItem.name}()`}
                     </button>
                   </div>
                 )}

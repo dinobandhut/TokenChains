@@ -1,14 +1,16 @@
 import React, { useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
+  Copy,
   Cpu,
   FileCode2,
+  FolderGit2,
   FolderOpen,
   Globe,
   Plus,
   Rocket,
   Trash2,
-  AlertCircle,
 } from "lucide-react";
 import { WorkspaceFile } from "../lib/erc20Generator";
 import { CompileResult, NetworkConfig, RpcProbeStatus } from "../types/web3";
@@ -22,7 +24,9 @@ interface RemixSidebarProps {
   activeFileId: string;
   onSelectFile: (id: string) => void;
   onCreateFile: (name: string) => void;
+  onDuplicateFile: (id: string) => void;
   onDeleteFile: (id: string) => void;
+  onOpenGithubImport: () => void;
   compileResult: CompileResult | null;
   compiling: boolean;
   optimizerEnabled: boolean;
@@ -42,7 +46,9 @@ export const RemixSidebar: React.FC<RemixSidebarProps> = ({
   activeFileId,
   onSelectFile,
   onCreateFile,
+  onDuplicateFile,
   onDeleteFile,
+  onOpenGithubImport,
   compileResult,
   compiling,
   optimizerEnabled,
@@ -129,18 +135,29 @@ export const RemixSidebar: React.FC<RemixSidebarProps> = ({
       <div className="w-64 p-4 flex flex-col gap-4 overflow-y-auto">
         {activePanel === "explorer" && (
           <>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold text-slate-300 tracking-wide">
                 File Explorer
               </h2>
-              <button
-                type="button"
-                onClick={() => setNewFileOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-400 hover:bg-slate-800 transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onOpenGithubImport}
+                  title="Copy Solidity files from GitHub"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#111827] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-blue-500/60 hover:text-white transition-colors"
+                >
+                  <FolderGit2 className="h-3 w-3 text-blue-400" />
+                  GitHub
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewFileOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-400 hover:bg-slate-800 transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New
+                </button>
+              </div>
             </div>
 
             {newFileOpen && (
@@ -191,16 +208,28 @@ export const RemixSidebar: React.FC<RemixSidebarProps> = ({
                       <FileCode2 className="h-3.5 w-3.5 shrink-0 text-blue-400" />
                       <span className="truncate font-mono">{file.name}</span>
                     </button>
-                    {file.isCustom && (
+                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
                         type="button"
-                        onClick={() => onDeleteFile(file.id)}
-                        aria-label={`Delete ${file.name}`}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-red-400 transition-opacity"
+                        onClick={() => onDuplicateFile(file.id)}
+                        title={`Copy ${file.name}`}
+                        aria-label={`Copy ${file.name}`}
+                        className="p-1 text-slate-500 hover:text-blue-400"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Copy className="h-3 w-3" />
                       </button>
-                    )}
+                      {file.isCustom && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteFile(file.id)}
+                          title={`Delete ${file.name}`}
+                          aria-label={`Delete ${file.name}`}
+                          className="p-1 text-slate-500 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

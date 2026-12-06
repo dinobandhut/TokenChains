@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FolderGit2,
   Terminal,
   Wallet,
 } from "lucide-react";
@@ -38,6 +39,7 @@ import { TokenCreatorView } from "./components/TokenCreatorView";
 import { DeployInteractView } from "./components/DeployInteractView";
 import { TransactionHistoryView } from "./components/TransactionHistoryView";
 import { WalletNetworkModal } from "./components/WalletNetworkModal";
+import { GitHubImportModal, ImportedGithubFile } from "./components/GitHubImportModal";
 
 type WorkspaceTab = "creator" | "ide" | "deploy" | "transactions";
 
@@ -45,6 +47,7 @@ const TX_HISTORY_STORAGE_KEY = "tokenchains_tx_history_v1";
 const DEPLOYED_STORAGE_KEY = "tokenchains_deployed_contracts_v1";
 const TATASERVICE_CONFIG_KEY = "tokenchains_tataservice_cfg_v2";
 const CUSTOM_NETWORKS_KEY = "tokenchains_custom_networks_v1";
+const CUSTOM_FILES_KEY = "tokenchains_custom_files_v1";
 
 const DEFAULT_TOKEN_CONFIG: TokenConfig = {
   name: "TataService Token",
@@ -62,6 +65,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("creator");
   const [sidebarPanel, setSidebarPanel] = useState<SidebarPanel>("explorer");
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
 
   // TataService Network & EVM Network List
   const [tataNetwork, setTataNetwork] = useState<NetworkConfig>(() => {
@@ -166,10 +170,35 @@ export default function App() {
   const [tokenConfig, setTokenConfig] = useState<TokenConfig>(DEFAULT_TOKEN_CONFIG);
   const generatedCode = useMemo(() => generateERC20Solidity(tokenConfig), [tokenConfig]);
 
-  const [files, setFiles] = useState<WorkspaceFile[]>(() =>
-    getStarterWorkspaceFiles(DEFAULT_TOKEN_CONFIG)
-  );
+  const [files, setFiles] = useState<WorkspaceFile[]>(() => {
+    const starters = getStarterWorkspaceFiles(DEFAULT_TOKEN_CONFIG);
+    try {
+      const saved = localStorage.getItem(CUSTOM_FILES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as WorkspaceFile[];
+        if (Array.isArray(parsed)) {
+          const starterIds = new Set(starters.map((s) => s.id));
+          const customOnes = parsed
+            .filter((f) => f && typeof f.id === "string" && typeof f.content === "string" && !starterIds.has(f.id))
+            .map((f) => ({ ...f, isCustom: true }));
+          return [...starters, ...customOnes];
+        }
+      }
+    } catch {
+      // ignore storage error
+    }
+    return starters;
+  });
   const [activeFileId, setActiveFileId] = useState<string>("contracts/TataToken.sol");
+
+  useEffect(() => {
+    try {
+      const customOnes = files.filter((f) => f.isCustom);
+      localStorage.setItem(CUSTOM_FILES_KEY, JSON.stringify(customOnes));
+    } catch {
+      // ignore storage error
+    }
+  }, [files]);
 
   // Keep the primary generated file synced when token config changes
   const handleTokenConfigChange = useCallback((patch: Partial<TokenConfig>) => {
@@ -326,17 +355,22 @@ export default function App() {
     [appendLog]
   );
 
-  // Real Solidity Compile Handler
+  // Real Solidity Compile Handler (passes all workspace files for import resolution)
   const compileSource = useCallback(
     async (fileName: string, sourceCode: string): Promise<boolean> => {
       setCompiling(true);
       try {
+        const sourcesMap: Record<string, string> = {};
+        for (const f of files) {
+          sourcesMap[f.name] = f.content;
+        }
         const res = await fetch("/api/compile", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fileName,
             sourceCode,
+            sources: sourcesMap,
             optimizerEnabled,
             optimizerRuns: 200,
           }),
@@ -372,7 +406,7 @@ export default function App() {
         setCompiling(false);
       }
     },
-    [appendLog, optimizerEnabled]
+    [appendLog, files, optimizerEnabled]
   );
 
   const handleCompileFromCreator = useCallback(async () => {
@@ -393,7 +427,7 @@ export default function App() {
 
   // Deploy Contract Handler
   const handleDeploy = useCallback(
-    async (compiled: CompiledContract) => {
+    async (compiled: CompiledContract, constructorArgs: unknown[] = []) => {
       if (!wallet.connected || !wallet.address) {
         setWalletModalOpen(true);
         return;
@@ -420,7 +454,8 @@ export default function App() {
         const deployment = await deployContract(
           compiled.abi,
           compiled.bytecode,
-          feeInfo.feeWei
+          feeInfo.feeWei,
+          constructorArgs
         );
 
         if (deployment.feeTxHash) {
@@ -533,6 +568,7 @@ export default function App() {
       isWrite,
       valueSummary,
       toAddress,
+      payableValueWei,
     }: {
       contract: DeployedContractRecord;
       methodName: string;
@@ -540,8 +576,16 @@ export default function App() {
       isWrite: boolean;
       valueSummary?: string;
       toAddress?: string;
+      payableValueWei?: bigint;
     }) => {
-      const res = await callContractMethod(contract.address, contract.abi, methodName, args, isWrite);
+      const res = await callContractMethod(
+        contract.address,
+        contract.abi,
+        methodName,
+        args,
+        isWrite,
+        payableValueWei
+      );
       if (!res.isWrite) {
         appendLog("info", `Read ${contract.contractName}.${methodName}()`, String(res.result));
         return res.result;
@@ -623,6 +667,65 @@ export default function App() {
     setActiveFileId(path);
     setActiveTab("ide");
   }, []);
+
+  const handleDuplicateFile = useCallback(
+    (id: string) => {
+      const source = files.find((f) => f.id === id);
+      if (!source) return;
+      const base = source.name.replace(/\.sol$/, "");
+      let candidate = `${base}Copy.sol`;
+      let counter = 2;
+      while (files.some((f) => f.id === candidate)) {
+        candidate = `${base}Copy${counter}.sol`;
+        counter += 1;
+      }
+      setFiles((prev) => [
+        ...prev,
+        { id: candidate, name: candidate, content: source.content, isCustom: true },
+      ]);
+      setActiveFileId(candidate);
+      setActiveTab("ide");
+      appendLog("info", `Copied ${source.name} to ${candidate}`);
+    },
+    [appendLog, files]
+  );
+
+  const handleImportGithubFiles = useCallback(
+    (importedFiles: ImportedGithubFile[], repoLabel: string) => {
+      if (importedFiles.length === 0) return;
+      setFiles((prev) => {
+        const next = [...prev];
+        for (const item of importedFiles) {
+          const targetPath = item.path.includes("/") ? item.path : `contracts/${item.path}`;
+          const existingIdx = next.findIndex((f) => f.id === targetPath);
+          const fileRecord: WorkspaceFile = {
+            id: targetPath,
+            name: targetPath,
+            content: item.content,
+            isCustom: true,
+          };
+          if (existingIdx >= 0) {
+            next[existingIdx] = fileRecord;
+          } else {
+            next.push(fileRecord);
+          }
+        }
+        return next;
+      });
+      const firstPath = importedFiles[0].path.includes("/")
+        ? importedFiles[0].path
+        : `contracts/${importedFiles[0].path}`;
+      setActiveFileId(firstPath);
+      setActiveTab("ide");
+      setSidebarPanel("explorer");
+      appendLog(
+        "success",
+        `Imported ${importedFiles.length} file(s) from ${repoLabel}`,
+        importedFiles.map((f) => f.path).join(", ")
+      );
+    },
+    [appendLog]
+  );
 
   const handleDeleteFile = useCallback(
     (id: string) => {
@@ -740,7 +843,9 @@ export default function App() {
               setActiveTab("ide");
             }}
             onCreateFile={handleCreateFile}
+            onDuplicateFile={handleDuplicateFile}
             onDeleteFile={handleDeleteFile}
+            onOpenGithubImport={() => setGithubModalOpen(true)}
             compileResult={compileResult}
             compiling={compiling}
             optimizerEnabled={optimizerEnabled}
@@ -791,13 +896,31 @@ export default function App() {
                       <span>{activeNetwork.name}</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("deploy")}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Go to Deploy &amp; Run
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setGithubModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#111827] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-blue-500/60 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <FolderGit2 className="h-3.5 w-3.5 text-blue-400" />
+                      Import from GitHub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateFile(activeFile.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("deploy")}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Go to Deploy &amp; Run
+                    </button>
+                  </div>
                 </div>
 
                 {/* File Tabs */}
@@ -1021,6 +1144,12 @@ export default function App() {
         rpcProbe={rpcProbe}
         onProbeRpc={handleProbeRpc}
         onClearError={clearError}
+      />
+
+      <GitHubImportModal
+        open={githubModalOpen}
+        onClose={() => setGithubModalOpen(false)}
+        onImportFiles={handleImportGithubFiles}
       />
     </div>
   );

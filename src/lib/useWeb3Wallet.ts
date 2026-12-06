@@ -528,7 +528,12 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
   }, [getInjectedProvider, refreshAccountMetrics, state.address]);
 
   const deployContract = useCallback(
-    async (abi: Record<string, unknown>[], bytecode: string, feeWei: bigint = 0n) => {
+    async (
+      abi: Record<string, unknown>[],
+      bytecode: string,
+      feeWei: bigint = 0n,
+      constructorArgs: unknown[] = []
+    ) => {
       if (!rawProviderRef.current || !state.connected || !state.address) {
         throw new Error("Wallet is not connected. Connect a wallet before deploying.");
       }
@@ -553,8 +558,8 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       const factory = new ContractFactory(abi, bytecode, signer);
       const contract =
         effectiveFeeWei > 0n && isPayableCtor
-          ? await factory.deploy({ value: effectiveFeeWei })
-          : await factory.deploy();
+          ? await factory.deploy(...constructorArgs, { value: effectiveFeeWei })
+          : await factory.deploy(...constructorArgs);
 
       const tx = contract.deploymentTransaction();
       if (!tx) {
@@ -585,7 +590,8 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       abi: Record<string, unknown>[],
       methodName: string,
       args: unknown[],
-      isWrite: boolean
+      isWrite: boolean,
+      payableValueWei?: bigint
     ) => {
       if (!rawProviderRef.current || !state.connected) {
         throw new Error("Connect your wallet to interact with deployed contracts.");
@@ -594,7 +600,10 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       if (isWrite) {
         const signer = await browserProvider.getSigner();
         const contract = new Contract(contractAddress, abi, signer);
-        const tx = await contract[methodName](...args);
+        const tx =
+          payableValueWei && payableValueWei > 0n
+            ? await contract[methodName](...args, { value: payableValueWei })
+            : await contract[methodName](...args);
         return {
           isWrite: true as const,
           txHash: tx.hash as string,
