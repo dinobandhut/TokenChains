@@ -159,6 +159,7 @@ export default function App() {
     connectInjectedWallet,
     connectWalletConnect,
     cancelWalletConnect,
+    cancelPendingTx,
     disconnect,
     switchOrAddNetwork,
     deployContract,
@@ -1034,6 +1035,7 @@ export default function App() {
                   );
                 }}
                 onDeploy={handleDeploy}
+                onCancelDeploy={cancelPendingTx}
                 deploying={deploying}
                 onExecuteMethod={handleExecuteMethod}
                 onOpenWalletModal={() => setWalletModalOpen(true)}

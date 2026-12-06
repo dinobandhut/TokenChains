@@ -129,6 +129,7 @@ interface DeployInteractViewProps {
   onSelectDeployedId: (id: string) => void;
   onAddLoadedContract: (record: DeployedContractRecord) => void;
   onDeploy: (contract: CompiledContract, constructorArgs?: unknown[]) => Promise<void>;
+  onCancelDeploy?: () => void;
   deploying: boolean;
   onExecuteMethod: (params: {
     contract: DeployedContractRecord;
@@ -156,6 +157,7 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
   onSelectDeployedId,
   onAddLoadedContract,
   onDeploy,
+  onCancelDeploy,
   deploying,
   onExecuteMethod,
   onOpenWalletModal,
@@ -538,6 +540,25 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
                   )}
                   {deploying ? "Deploying via Wallet..." : `Deploy ${activeCompiled?.contractName ?? "Contract"}`}
                 </button>
+
+                {deploying && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-3 text-xs text-amber-200 space-y-2">
+                    <div className="font-medium">
+                      {wallet.walletKind === "walletconnect"
+                        ? "Confirm in your mobile Wallet app (MetaMask / Trust Wallet) — open your wallet app to approve."
+                        : "Waiting for wallet confirmation & block receipt..."}
+                    </div>
+                    {onCancelDeploy && (
+                      <button
+                        type="button"
+                        onClick={onCancelDeploy}
+                        className="rounded-md border border-amber-500/40 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-900/30 transition-colors"
+                      >
+                        Cancel Pending Request
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

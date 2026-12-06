@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserProvider, Contract, ContractFactory, Eip1193Provider, formatEther } from "ethers";
+import {
+  BrowserProvider,
+  Contract,
+  ContractFactory,
+  Eip1193Provider,
+  JsonRpcProvider,
+  formatEther,
+  toQuantity,
+} from "ethers";
 import QRCode from "qrcode";
 import { NetworkConfig, WalletKind } from "../types/web3";
 import { OWNER_FEE_WALLET, PRESET_NETWORKS, isOwnerWallet, toChainIdHex } from "./networks";
@@ -113,6 +121,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
 
   const rawProviderRef = useRef<InjectedEthereumProvider | null>(null);
   const eip6963ProvidersRef = useRef<Eip6963ProviderDetail[]>([]);
+  const pendingTxAbortRef = useRef<(() => void) | null>(null);
 
   const saveWcProjectId = useCallback((id: string) => {
     const trimmed = id.trim();
@@ -527,6 +536,61 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     }
   }, [getInjectedProvider, refreshAccountMetrics, state.address]);
 
+  const cancelPendingTx = useCallback(() => {
+    if (pendingTxAbortRef.current) {
+      pendingTxAbortRef.current();
+      pendingTxAbortRef.current = null;
+    }
+  }, []);
+
+  const requestWalletWithTimeout = useCallback(
+    async <T,>(
+      provider: Eip1193Provider,
+      method: string,
+      params: unknown[],
+      timeoutMs = 90_000
+    ): Promise<T> => {
+      return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          pendingTxAbortRef.current = null;
+          reject(
+            new Error(
+              "Wallet confirmation timed out (90s). Open your wallet app to approve or tap Deploy again."
+            )
+          );
+        }, timeoutMs);
+
+        pendingTxAbortRef.current = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error("Transaction request cancelled by user."));
+        };
+
+        provider
+          .request({ method, params })
+          .then((res) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            pendingTxAbortRef.current = null;
+            resolve(res as T);
+          })
+          .catch((err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            pendingTxAbortRef.current = null;
+            reject(err);
+          });
+      });
+    },
+    []
+  );
+
   const deployContract = useCallback(
     async (
       abi: Record<string, unknown>[],
@@ -534,54 +598,144 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       feeWei: bigint = 0n,
       constructorArgs: unknown[] = []
     ) => {
-      if (!rawProviderRef.current || !state.connected || !state.address) {
+      const provider = rawProviderRef.current;
+      if (!provider || !state.connected || !state.address) {
         throw new Error("Wallet is not connected. Connect a wallet before deploying.");
       }
 
-      const browserProvider = new BrowserProvider(rawProviderRef.current);
-      const signer = await browserProvider.getSigner();
-      const effectiveFeeWei = isOwnerWallet(state.address) ? 0n : feeWei;
+      // Ensure wallet is on the selected active network before requesting signature
+      try {
+        const currentChainHex = (await provider.request({ method: "eth_chainId" })) as string;
+        const currentChainNum =
+          typeof currentChainHex === "string"
+            ? Number.parseInt(currentChainHex, 16)
+            : Number(currentChainHex);
+        if (!Number.isNaN(currentChainNum) && currentChainNum !== activeNetwork.chainId) {
+          const switched = await switchOrAddNetwork(activeNetwork);
+          if (!switched.ok) {
+            throw new Error(
+              `Wallet is on Chain ID ${currentChainNum}, but ${activeNetwork.name} (${activeNetwork.chainId}) is required. Please switch network in your wallet app.`
+            );
+          }
+        }
+      } catch (chainErr) {
+        if (chainErr instanceof Error && chainErr.message.includes("Chain ID")) {
+          throw chainErr;
+        }
+      }
 
+      const rpcProvider = activeNetwork.rpcUrl
+        ? new JsonRpcProvider(activeNetwork.rpcUrl)
+        : new BrowserProvider(provider);
+
+      const effectiveFeeWei = isOwnerWallet(state.address) ? 0n : feeWei;
       const ctor = abi.find((item) => item.type === "constructor");
       const isPayableCtor = ctor?.stateMutability === "payable";
 
       let feeTxHash: string | undefined;
       if (effectiveFeeWei > 0n && !isPayableCtor) {
-        const feeTx = await signer.sendTransaction({
+        const feePayload: Record<string, string> = {
+          from: state.address,
           to: OWNER_FEE_WALLET,
-          value: effectiveFeeWei,
-        });
-        feeTxHash = feeTx.hash;
-        await feeTx.wait();
+          value: toQuantity(effectiveFeeWei),
+        };
+        try {
+          const feeGas = await rpcProvider.estimateGas({
+            from: state.address,
+            to: OWNER_FEE_WALLET,
+            value: effectiveFeeWei,
+          });
+          feePayload.gas = toQuantity((feeGas * 120n) / 100n);
+        } catch {
+          feePayload.gas = toQuantity(21_000n);
+        }
+        feeTxHash = await requestWalletWithTimeout<string>(provider, "eth_sendTransaction", [
+          feePayload,
+        ]);
+        await rpcProvider.waitForTransaction(feeTxHash, 1, 90_000);
       }
 
-      const factory = new ContractFactory(abi, bytecode, signer);
-      const contract =
+      const factory = new ContractFactory(abi, bytecode);
+      const deployTxReq =
         effectiveFeeWei > 0n && isPayableCtor
-          ? await factory.deploy(...constructorArgs, { value: effectiveFeeWei })
-          : await factory.deploy(...constructorArgs);
+          ? await factory.getDeployTransaction(...constructorArgs, { value: effectiveFeeWei })
+          : await factory.getDeployTransaction(...constructorArgs);
 
-      const tx = contract.deploymentTransaction();
-      if (!tx) {
-        throw new Error("Deployment transaction was not returned by the wallet provider.");
+      if (!deployTxReq.data) {
+        throw new Error("Compiled contract bytecode is missing.");
       }
+
+      const txPayload: Record<string, string> = {
+        from: state.address,
+        data: deployTxReq.data,
+      };
+
+      if (effectiveFeeWei > 0n && isPayableCtor) {
+        txPayload.value = toQuantity(effectiveFeeWei);
+      }
+
+      try {
+        const [estimatedGas, feeData] = await Promise.all([
+          rpcProvider.estimateGas({
+            from: state.address,
+            data: deployTxReq.data,
+            value: effectiveFeeWei > 0n && isPayableCtor ? effectiveFeeWei : undefined,
+          }),
+          rpcProvider.getFeeData(),
+        ]);
+        txPayload.gas = toQuantity((estimatedGas * 125n) / 100n);
+        if (feeData.gasPrice) {
+          txPayload.gasPrice = toQuantity(feeData.gasPrice);
+        }
+      } catch (estErr) {
+        const msg = estErr instanceof Error ? estErr.message : String(estErr);
+        if (msg.toLowerCase().includes("insufficient funds")) {
+          throw new Error(
+            `Insufficient ${activeNetwork.currencySymbol} balance for gas on ${activeNetwork.name}.`
+          );
+        }
+        // Fallback gas limit if RPC estimate fails temporarily
+        txPayload.gas = toQuantity(3_500_000n);
+      }
+
+      const txHash = await requestWalletWithTimeout<string>(provider, "eth_sendTransaction", [
+        txPayload,
+      ]);
+
       return {
-        txHash: tx.hash,
+        txHash,
         feeTxHash,
         waitForReceipt: async () => {
-          await contract.waitForDeployment();
-          const deployedAddress = await contract.getAddress();
-          const receipt = await tx.wait();
-          void refreshAccountMetrics(rawProviderRef.current!, state.address!);
+          const receipt = await rpcProvider.waitForTransaction(txHash, 1, 120_000);
+          if (!receipt) {
+            throw new Error(
+              `Transaction ${txHash} was broadcast, but receipt confirmation timed out. Check Explorer.`
+            );
+          }
+          if (receipt.status === 0) {
+            throw new Error(`Deployment transaction reverted on-chain (${txHash}).`);
+          }
+          const deployedAddress = receipt.contractAddress;
+          if (!deployedAddress) {
+            throw new Error(`No contractAddress returned in receipt for ${txHash}.`);
+          }
+          void refreshAccountMetrics(provider, state.address!);
           return {
             address: deployedAddress,
-            blockNumber: receipt?.blockNumber,
-            gasUsed: receipt?.gasUsed?.toString(),
+            blockNumber: receipt.blockNumber,
+            gasUsed: receipt.gasUsed?.toString(),
           };
         },
       };
     },
-    [refreshAccountMetrics, state.address, state.connected]
+    [
+      activeNetwork,
+      refreshAccountMetrics,
+      requestWalletWithTimeout,
+      state.address,
+      state.connected,
+      switchOrAddNetwork,
+    ]
   );
 
   const callContractMethod = useCallback(
@@ -593,22 +747,57 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
       isWrite: boolean,
       payableValueWei?: bigint
     ) => {
-      if (!rawProviderRef.current || !state.connected) {
+      const provider = rawProviderRef.current;
+      if (!provider || !state.connected || !state.address) {
         throw new Error("Connect your wallet to interact with deployed contracts.");
       }
-      const browserProvider = new BrowserProvider(rawProviderRef.current);
+
+      const rpcProvider = activeNetwork.rpcUrl
+        ? new JsonRpcProvider(activeNetwork.rpcUrl)
+        : new BrowserProvider(provider);
+
       if (isWrite) {
-        const signer = await browserProvider.getSigner();
-        const contract = new Contract(contractAddress, abi, signer);
-        const tx =
+        const contract = new Contract(contractAddress, abi, rpcProvider);
+        const populated =
           payableValueWei && payableValueWei > 0n
-            ? await contract[methodName](...args, { value: payableValueWei })
-            : await contract[methodName](...args);
+            ? await contract[methodName].populateTransaction(...args, { value: payableValueWei })
+            : await contract[methodName].populateTransaction(...args);
+
+        const txPayload: Record<string, string> = {
+          from: state.address,
+          to: contractAddress,
+          data: populated.data,
+        };
+        if (payableValueWei && payableValueWei > 0n) {
+          txPayload.value = toQuantity(payableValueWei);
+        }
+        try {
+          const [estimatedGas, feeData] = await Promise.all([
+            rpcProvider.estimateGas({
+              from: state.address,
+              to: contractAddress,
+              data: populated.data,
+              value: payableValueWei && payableValueWei > 0n ? payableValueWei : undefined,
+            }),
+            rpcProvider.getFeeData(),
+          ]);
+          txPayload.gas = toQuantity((estimatedGas * 125n) / 100n);
+          if (feeData.gasPrice) {
+            txPayload.gasPrice = toQuantity(feeData.gasPrice);
+          }
+        } catch {
+          // Let wallet estimate if pre-estimation failed
+        }
+
+        const txHash = await requestWalletWithTimeout<string>(provider, "eth_sendTransaction", [
+          txPayload,
+        ]);
+
         return {
           isWrite: true as const,
-          txHash: tx.hash as string,
+          txHash,
           waitForReceipt: async () => {
-            const receipt = await tx.wait();
+            const receipt = await rpcProvider.waitForTransaction(txHash, 1, 120_000);
             if (state.address && rawProviderRef.current) {
               void refreshAccountMetrics(rawProviderRef.current, state.address);
             }
@@ -619,7 +808,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           },
         };
       } else {
-        const contract = new Contract(contractAddress, abi, browserProvider);
+        const contract = new Contract(contractAddress, abi, rpcProvider);
         const result = await contract[methodName](...args);
         return {
           isWrite: false as const,
@@ -627,7 +816,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
         };
       }
     },
-    [refreshAccountMetrics, state.address, state.connected]
+    [activeNetwork.rpcUrl, refreshAccountMetrics, requestWalletWithTimeout, state.address, state.connected]
   );
 
   const clearError = useCallback(() => {
@@ -642,6 +831,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     connectInjectedWallet,
     connectWalletConnect,
     cancelWalletConnect,
+    cancelPendingTx,
     disconnect,
     switchOrAddNetwork,
     deployContract,
