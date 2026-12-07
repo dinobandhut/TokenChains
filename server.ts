@@ -3,6 +3,7 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import solc from "solc";
+import zlib from "zlib";
 import { fileURLToPath } from "url";
 
 dotenv.config();
@@ -149,25 +150,6 @@ function parseGithubTarget(rawInput: string): ParsedGithubTarget | null {
   return null;
 }
 
-function githubHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": "TokenChains-Studio",
-  };
-  if (process.env.GITHUB_TOKEN) {
-    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  }
-  return headers;
-}
-
-interface GithubContentItem {
-  type: "file" | "dir" | "symlink" | "submodule";
-  name: string;
-  path: string;
-  size?: number;
-  download_url?: string | null;
-}
-
 interface ImportedSolFile {
   path: string;
   name: string;
@@ -184,6 +166,80 @@ function sanitizeSolPath(rawPath: string): string | null {
     return null;
   }
   return normalized;
+}
+
+function extractSolidityFromTarGz(
+  gzipBuffer: Buffer,
+  owner: string,
+  repo: string,
+  branch: string,
+  subPathFilter: string
+): ImportedSolFile[] {
+  const tar = zlib.gunzipSync(gzipBuffer, { maxOutputLength: 80 * 1024 * 1024 });
+  const cleanFilter = subPathFilter.replace(/^\/+|\/+$/g, "");
+  const results: ImportedSolFile[] = [];
+
+  let offset = 0;
+  let longNameOverride: string | null = null;
+
+  while (offset + 512 <= tar.length && results.length < 50) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+
+    const rawName = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const sizeOctal = header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
+    const typeFlag = String.fromCharCode(header[156]);
+    const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
+    const size = Number.parseInt(sizeOctal || "0", 8) || 0;
+    offset += 512;
+
+    const dataEnd = Math.min(offset + size, tar.length);
+    const fileData = tar.subarray(offset, dataEnd);
+    offset += Math.ceil(size / 512) * 512;
+
+    if (typeFlag === "L") {
+      longNameOverride = fileData.toString("utf8").replace(/\0.*$/, "");
+      continue;
+    }
+
+    const fullEntryName = longNameOverride ?? (prefix ? `${prefix}/${rawName}` : rawName);
+    longNameOverride = null;
+
+    if (typeFlag !== "0" && typeFlag !== "\0") continue;
+
+    // Strip top-level archive folder e.g. "TataSwap-HEAD/"
+    const firstSlash = fullEntryName.indexOf("/");
+    const relPath = firstSlash >= 0 ? fullEntryName.slice(firstSlash + 1) : fullEntryName;
+    if (!relPath || !relPath.endsWith(".sol")) continue;
+
+    // Skip dependencies and test suites unless explicitly targeted via subPathFilter
+    if (!cleanFilter) {
+      const lower = relPath.toLowerCase();
+      if (
+        lower.includes("node_modules/") ||
+        lower.startsWith(".git/") ||
+        lower.startsWith("test/") ||
+        lower.startsWith("tests/") ||
+        lower.includes("/test/") ||
+        lower.includes("/tests/")
+      ) {
+        continue;
+      }
+    } else if (relPath !== cleanFilter && !relPath.startsWith(`${cleanFilter}/`)) {
+      continue;
+    }
+
+    if (size <= 0 || size > 200_000) continue;
+    const safePath = sanitizeSolPath(relPath) || `contracts/${path.posix.basename(relPath)}`;
+    results.push({
+      path: safePath,
+      name: path.posix.basename(safePath),
+      content: fileData.toString("utf8"),
+      downloadUrl: `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${relPath}`,
+    });
+  }
+
+  return results;
 }
 
 interface SolcError {
@@ -231,7 +287,7 @@ async function createServer() {
     });
   });
 
-  // Fetch public Solidity files from GitHub repo/folder/file URLs (SSRF-safe allowlisted hosts)
+  // Fetch public Solidity files from GitHub repo/folder/file URLs (uses codeload/raw to avoid shared-IP API 403 limits)
   app.post("/api/github/import", async (req, res) => {
     const { url } = req.body as { url?: unknown };
     if (typeof url !== "string" || !url.trim()) {
@@ -243,12 +299,12 @@ async function createServer() {
       return res.status(400).json({
         success: false,
         error:
-          "Enter a valid public GitHub URL (e.g. https://github.com/owner/repo/tree/main/contracts or owner/repo).",
+          "Enter a valid public GitHub URL (e.g. https://github.com/owner/repo or https://github.com/owner/repo/tree/main/contracts).",
       });
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 20000);
 
     try {
       // Single raw.githubusercontent.com file
@@ -280,27 +336,9 @@ async function createServer() {
         });
       }
 
-      // Resolve default branch if not explicitly present in URL
-      let branch = target.branch;
-      if (!branch) {
-        const repoRes = await fetch(
-          `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`,
-          { headers: githubHeaders(), signal: controller.signal }
-        );
-        if (!repoRes.ok) {
-          return res.status(repoRes.status === 404 ? 404 : 502).json({
-            success: false,
-            error:
-              repoRes.status === 404
-                ? `Repository ${target.owner}/${target.repo} was not found or is private.`
-                : `GitHub API returned HTTP ${repoRes.status}.`,
-          });
-        }
-        const repoData = (await repoRes.json()) as { default_branch?: string };
-        branch = repoData.default_branch || "main";
-      }
+      const branch = target.branch || "HEAD";
 
-      // Single blob file
+      // Single blob file via raw.githubusercontent.com (no REST API rate limit)
       if (target.kind === "blob") {
         if (!target.subPath.endsWith(".sol")) {
           return res.status(400).json({
@@ -313,7 +351,7 @@ async function createServer() {
         if (!rawRes.ok) {
           return res.status(404).json({
             success: false,
-            error: `Could not fetch ${target.subPath} from branch ${branch} (HTTP ${rawRes.status}).`,
+            error: `Could not fetch ${target.subPath} (${branch}) — HTTP ${rawRes.status}.`,
           });
         }
         const content = await rawRes.text();
@@ -324,7 +362,7 @@ async function createServer() {
         return res.json({
           success: true,
           repo: `${target.owner}/${target.repo}`,
-          branch,
+          branch: target.branch || "main",
           files: [
             {
               path: safePath,
@@ -336,94 +374,54 @@ async function createServer() {
         });
       }
 
-      // Directory / repository tree crawl (depth <= 3, max 35 .sol files)
-      const collectedMeta: Array<{ path: string; downloadUrl: string }> = [];
-      const visitedDirs = new Set<string>();
+      // Full repo or folder via codeload.github.com tarball (single request, zero API rate limit)
+      const tarUrl = `https://codeload.github.com/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/tar.gz/${encodeURIComponent(branch)}`;
+      const tarRes = await fetch(tarUrl, { signal: controller.signal });
+      if (!tarRes.ok) {
+        return res.status(tarRes.status === 404 ? 404 : 502).json({
+          success: false,
+          error:
+            tarRes.status === 404
+              ? `Repository ${target.owner}/${target.repo} (${branch}) was not found or is private.`
+              : `GitHub archive download returned HTTP ${tarRes.status}.`,
+        });
+      }
 
-      const walkDir = async (dirPath: string, depth: number): Promise<void> => {
-        if (depth > 3 || collectedMeta.length >= 35 || visitedDirs.has(dirPath)) return;
-        visitedDirs.add(dirPath);
+      const contentLenHeader = Number(tarRes.headers.get("content-length") || 0);
+      if (contentLenHeader > 25 * 1024 * 1024) {
+        return res.status(400).json({
+          success: false,
+          error: "Repository archive exceeds 25MB limit. Paste a single .sol file URL instead.",
+        });
+      }
 
-        const cleanDir = dirPath.replace(/^\/+|\/+$/g, "");
-        const apiUrl = cleanDir
-          ? `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/contents/${cleanDir
-              .split("/")
-              .map(encodeURIComponent)
-              .join("/")}?ref=${encodeURIComponent(branch!)}`
-          : `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/contents?ref=${encodeURIComponent(branch!)}`;
+      const gzipBuffer = Buffer.from(await tarRes.arrayBuffer());
+      if (gzipBuffer.length > 25 * 1024 * 1024) {
+        return res.status(400).json({
+          success: false,
+          error: "Repository archive exceeds 25MB limit. Paste a single .sol file URL instead.",
+        });
+      }
 
-        const dirRes = await fetch(apiUrl, { headers: githubHeaders(), signal: controller.signal });
-        if (!dirRes.ok) {
-          if (depth === 0) {
-            throw new Error(
-              dirRes.status === 404
-                ? `Path "${cleanDir || "/"}" not found in ${target.owner}/${target.repo} (${branch}).`
-                : dirRes.status === 403
-                  ? "GitHub API rate limit reached. Try pasting a direct file URL or retry shortly."
-                  : `GitHub API error (HTTP ${dirRes.status}).`
-            );
-          }
-          return;
-        }
+      const files = extractSolidityFromTarGz(
+        gzipBuffer,
+        target.owner,
+        target.repo,
+        branch,
+        target.subPath
+      );
 
-        const payload = (await dirRes.json()) as GithubContentItem | GithubContentItem[];
-        const items = Array.isArray(payload) ? payload : [payload];
-
-        for (const item of items) {
-          if (collectedMeta.length >= 35) break;
-          if (item.type === "file" && item.name.endsWith(".sol") && item.download_url) {
-            if ((item.size ?? 0) <= 200_000) {
-              collectedMeta.push({ path: item.path, downloadUrl: item.download_url });
-            }
-          }
-        }
-
-        for (const item of items) {
-          if (collectedMeta.length >= 35) break;
-          if (
-            item.type === "dir" &&
-            item.name !== "node_modules" &&
-            item.name !== ".git" &&
-            item.name !== "test" &&
-            item.name !== "tests"
-          ) {
-            await walkDir(item.path, depth + 1);
-          }
-        }
-      };
-
-      await walkDir(target.subPath, 0);
-
-      if (collectedMeta.length === 0) {
+      if (files.length === 0) {
         return res.status(404).json({
           success: false,
           error: "No Solidity (.sol) files found at that GitHub location.",
         });
       }
 
-      const downloaded = await Promise.all(
-        collectedMeta.map(async (entry): Promise<ImportedSolFile | null> => {
-          const safeUrl = new URL(entry.downloadUrl);
-          if (safeUrl.hostname !== "raw.githubusercontent.com") return null;
-          const fileRes = await fetch(safeUrl.toString(), { signal: controller.signal });
-          if (!fileRes.ok) return null;
-          const content = await fileRes.text();
-          if (content.length > 200_000) return null;
-          const safePath = sanitizeSolPath(entry.path) || `contracts/${path.posix.basename(entry.path)}`;
-          return {
-            path: safePath,
-            name: path.posix.basename(safePath),
-            content,
-            downloadUrl: entry.downloadUrl,
-          };
-        })
-      );
-
-      const files = downloaded.filter((item): item is ImportedSolFile => item !== null);
       return res.json({
         success: true,
         repo: `${target.owner}/${target.repo}`,
-        branch,
+        branch: target.branch || "main",
         files,
       });
     } catch (err) {
