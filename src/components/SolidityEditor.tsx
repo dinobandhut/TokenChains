@@ -118,8 +118,9 @@ export const SolidityEditor: React.FC<SolidityEditorProps> = ({
             onChange={(e) => onChange?.(e.target.value)}
             onKeyDown={handleKeyDown}
             spellCheck={false}
+            wrap="off"
             aria-label={`Solidity editor for ${fileName}`}
-            className="code-editor flex-1 resize-none bg-transparent p-3 text-slate-100 focus:outline-none min-w-0 font-mono leading-6"
+            className="code-editor flex-1 resize-none bg-transparent p-3 text-slate-100 focus:outline-none min-w-0 font-mono leading-6 whitespace-pre overflow-x-auto"
             rows={Math.max(18, lines.length + 1)}
           />
         )}

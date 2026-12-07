@@ -468,6 +468,13 @@ async function createServer() {
         });
       }
 
+      const relaxSolidity08Pragma = (src: string): string => {
+        return src.replace(
+          /pragma\s+solidity\s+[^;]*\b0\.8\.\d+[^;]*;/g,
+          "pragma solidity ^0.8.0;"
+        );
+      };
+
       const workspaceMap = new Map<string, string>();
       workspaceMap.set(fileName, sourceCode);
 
@@ -480,32 +487,37 @@ async function createServer() {
         }
       }
 
-      const resolveImportContent = (importPath: string): { contents?: string; error?: string } => {
-        const cleanImport = importPath.replace(/\\/g, "/").replace(/^\.\//, "");
-        if (workspaceMap.has(cleanImport)) {
-          return { contents: workspaceMap.get(cleanImport) };
-        }
-        // Try resolving relative to any directory in workspaceMap
-        const dirSet = new Set<string>(["", "contracts"]);
-        for (const existingPath of workspaceMap.keys()) {
-          const dir = path.posix.dirname(existingPath);
-          if (dir && dir !== ".") dirSet.add(dir);
-        }
-        for (const dir of dirSet) {
-          const candidate = path.posix.normalize(dir ? `${dir}/${importPath}` : importPath).replace(/^\/+/, "");
-          if (workspaceMap.has(candidate)) {
-            return { contents: workspaceMap.get(candidate) };
+      const makeResolveImport = (activeMap: Map<string, string>) => {
+        return (importPath: string): { contents?: string; error?: string } => {
+          const cleanImport = importPath.replace(/\\/g, "/").replace(/^\.\//, "");
+          if (activeMap.has(cleanImport)) {
+            return { contents: activeMap.get(cleanImport) };
           }
-        }
-        // Fallback: match by exact basename if present in workspace
-        const base = path.posix.basename(cleanImport);
-        for (const [k, content] of workspaceMap.entries()) {
-          if (path.posix.basename(k) === base) {
-            return { contents: content };
+          const dirSet = new Set<string>(["", "contracts"]);
+          for (const existingPath of activeMap.keys()) {
+            const dir = path.posix.dirname(existingPath);
+            if (dir && dir !== ".") dirSet.add(dir);
           }
-        }
-        return {
-          error: `File "${importPath}" not found in workspace. Import it via GitHub Import or create it in File Explorer.`,
+          for (const dir of dirSet) {
+            const candidate = path.posix.normalize(dir ? `${dir}/${importPath}` : importPath).replace(/^\/+/, "");
+            if (activeMap.has(candidate)) {
+              return { contents: activeMap.get(candidate) };
+            }
+          }
+          const base = path.posix.basename(cleanImport);
+          for (const [k, content] of activeMap.entries()) {
+            if (path.posix.basename(k) === base) {
+              return { contents: content };
+            }
+          }
+          if (cleanImport.startsWith("forge-std/")) {
+            return {
+              error: `Foundry script library "${importPath}" runs in local Forge CLI, not in browser deployment. Compile and deploy the contract files (e.g. WTATA.sol, DepositContract.sol, TataStakingPool.sol) individually.`,
+            };
+          }
+          return {
+            error: `File "${importPath}" not found in workspace. Import it via GitHub Import or create it in File Explorer.`,
+          };
         };
       };
 
@@ -514,11 +526,11 @@ async function createServer() {
           ? optimizerRuns
           : 200;
 
-      const buildSolcInput = (useViaIr: boolean) => ({
+      const buildSolcInput = (mainSource: string, useViaIr: boolean) => ({
         language: "Solidity",
         sources: {
           [fileName]: {
-            content: sourceCode,
+            content: mainSource,
           },
         },
         settings: {
@@ -536,9 +548,9 @@ async function createServer() {
         },
       });
 
-      const parseSolc = (useViaIr: boolean) => {
-        const rawOutput = solc.compile(JSON.stringify(buildSolcInput(useViaIr)), {
-          import: resolveImportContent,
+      const parseSolc = (mainSource: string, activeMap: Map<string, string>, useViaIr: boolean) => {
+        const rawOutput = solc.compile(JSON.stringify(buildSolcInput(mainSource, useViaIr)), {
+          import: makeResolveImport(activeMap),
         });
         return JSON.parse(rawOutput) as {
           errors?: SolcError[];
@@ -554,20 +566,50 @@ async function createServer() {
         };
       };
 
-      let parsed = parseSolc(false);
-      const initialErrors = (parsed.errors ?? []).filter((item) => item.severity === "error");
+      let activeMain = sourceCode;
+      let activeMap = workspaceMap;
+      let pragmaAdapted = false;
+
+      let parsed = parseSolc(activeMain, activeMap, false);
+      let initialErrors = (parsed.errors ?? []).filter((item) => item.severity === "error");
+
+      const hasVersionMismatch = initialErrors.some(
+        (err) =>
+          err.formattedMessage?.includes("requires different compiler version") ||
+          err.message?.includes("requires different compiler version")
+      );
+
+      if (hasVersionMismatch) {
+        const relaxedMain = relaxSolidity08Pragma(sourceCode);
+        const relaxedMap = new Map<string, string>();
+        for (const [k, v] of workspaceMap.entries()) {
+          relaxedMap.set(k, relaxSolidity08Pragma(v));
+        }
+        activeMain = relaxedMain;
+        activeMap = relaxedMap;
+        pragmaAdapted = true;
+        parsed = parseSolc(activeMain, activeMap, false);
+        initialErrors = (parsed.errors ?? []).filter((item) => item.severity === "error");
+      }
+
       const hasStackTooDeep = initialErrors.some(
         (err) =>
           err.formattedMessage?.includes("Stack too deep") ||
           err.message?.includes("Stack too deep")
       );
       if (hasStackTooDeep) {
-        parsed = parseSolc(true);
+        parsed = parseSolc(activeMain, activeMap, true);
       }
 
       const allMessages = parsed.errors ?? [];
       const errors = allMessages.filter((item) => item.severity === "error");
       const warnings = allMessages.filter((item) => item.severity !== "error");
+      if (pragmaAdapted && errors.length === 0) {
+        warnings.unshift({
+          severity: "warning",
+          formattedMessage: `Warning: Adapted pinned Solidity 0.8.x pragma to compile cleanly with solc ${solc.version().split("+")[0]}.`,
+        });
+      }
 
       const compiledContracts: CompiledContractOutput[] = [];
       // Prioritize contracts from the active target file first, then any imported files
