@@ -1,6 +1,6 @@
-# TokenChains Studio — TataService Blockchain IDE & ERC-20 Token Creator
+# TokenChains Studio — HIMEX Smart Chain (HMX) IDE & ERC-20 Token Creator
 
-Remix-style Solidity IDE and ERC-20 Token Creator pre-configured for **TataService Blockchain** (`https://rpctata.duckdns.org/rpc`, Chain ID `810161` / `0xc5cb1`, Explorer `https://exploretata.duckdns.org`).
+Remix-style Solidity IDE and ERC-20 Token Creator pre-configured for **HIMEX Smart Chain (`HMX`)** (`https://rpchimex.duckdns.org/rpc`, Chain ID `810161` / `0xc5cb1`, Explorer `https://explorerhimex.duckdns.org`, Info `https://himex.duckdns.org`).
 
 ## Features
 - **ERC-20 Token Creator**: Fixed Supply, Mintable, Burnable, and Mintable + Burnable Solidity `0.8.20` templates with optional Max Supply Cap.
@@ -27,9 +27,12 @@ Remix-style Solidity IDE and ERC-20 Token Creator pre-configured for **TataServi
 - **Environment Variables**:
   - `NODE_ENV=production`
   - `NODE_VERSION=22.23.5`
-  - `TATASERVICE_DOMAIN=rpctata.duckdns.org`
-  - `TATASERVICE_RPC_PORT=443`
-  - `TATASERVICE_RPC_URL=https://rpctata.duckdns.org/rpc`
-  - `TATASERVICE_CHAIN_ID=810161`
-  - `TATASERVICE_EXPLORER_URL=https://exploretata.duckdns.org`
+  - `HIMEX_DOMAIN=rpchimex.duckdns.org`
+  - `HIMEX_RPC_PORT=443`
+  - `HIMEX_RPC_URL=https://rpchimex.duckdns.org/rpc`
+  - `HIMEX_CHAIN_ID=810161`
+  - `HIMEX_EXPLORER_URL=https://explorerhimex.duckdns.org`
+  - `HIMEX_INFO_URL=https://himex.duckdns.org`
+  - `HIMEX_EXPLORER_API_URL=https://explorerhimex.duckdns.org/api/v1`
+  - `HIMEX_LOGO_URL=https://gateway.pinata.cloud/ipfs/bafkreibo2rh25mov53dumr4ddpwdseal3sov3gq7f6t7zdojmxv266nhgy`
   - `VITE_WALLETCONNECT_PROJECT_ID=b975525d04c279d5214e35c6fbb85b4a`

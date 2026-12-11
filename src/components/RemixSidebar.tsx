@@ -109,8 +109,8 @@ export const RemixSidebar: React.FC<RemixSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectPanel("network")}
-          title="TataService Network & Node"
-          aria-label="TataService Network & Node"
+          title="HIMEX Smart Chain & Node"
+          aria-label="HIMEX Smart Chain & Node"
           className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
             activePanel === "network"
               ? "bg-blue-600/20 text-blue-400"

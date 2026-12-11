@@ -12,23 +12,30 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const TATASERVICE_DOMAIN = process.env.TATASERVICE_DOMAIN || "rpctata.duckdns.org";
-const TATASERVICE_RPC_PORT = Number(process.env.TATASERVICE_RPC_PORT || 443);
-const TATASERVICE_CHAIN_ID = Number(process.env.TATASERVICE_CHAIN_ID || 810161);
-const TATASERVICE_RPC_URL =
-  process.env.TATASERVICE_RPC_URL || "https://rpctata.duckdns.org/rpc";
-const TATASERVICE_EXPLORER_URL =
-  process.env.TATASERVICE_EXPLORER_URL || "https://exploretata.duckdns.org";
+const HIMEX_DOMAIN = process.env.HIMEX_DOMAIN || "rpchimex.duckdns.org";
+const HIMEX_RPC_PORT = Number(process.env.HIMEX_RPC_PORT || 443);
+const HIMEX_CHAIN_ID = Number(process.env.HIMEX_CHAIN_ID || 810161);
+const HIMEX_RPC_URL =
+  process.env.HIMEX_RPC_URL || "https://rpchimex.duckdns.org/rpc";
+const HIMEX_EXPLORER_URL =
+  process.env.HIMEX_EXPLORER_URL || "https://explorerhimex.duckdns.org";
+const HIMEX_INFO_URL =
+  process.env.HIMEX_INFO_URL || "https://himex.duckdns.org";
+const HIMEX_EXPLORER_API_URL =
+  process.env.HIMEX_EXPLORER_API_URL || "https://explorerhimex.duckdns.org/api/v1";
+const HIMEX_LOGO_URL =
+  process.env.HIMEX_LOGO_URL ||
+  "https://gateway.pinata.cloud/ipfs/bafkreibo2rh25mov53dumr4ddpwdseal3sov3gq7f6t7zdojmxv266nhgy";
 
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_.\-/]{1,180}\.sol$/;
 const PRIVATE_HOST_RE =
   /^(localhost|127\.|0\.0\.0\.0|::1|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.)/i;
 
 const ALLOWED_RPC_HOSTS = new Set<string>([
-  TATASERVICE_DOMAIN.toLowerCase(),
-  "rpctata.duckdns.org",
-  "exploretata.duckdns.org",
-  "tokenchains.duckdns.org",
+  HIMEX_DOMAIN.toLowerCase(),
+  "rpchimex.duckdns.org",
+  "explorerhimex.duckdns.org",
+  "himex.duckdns.org",
   "ethereum-sepolia-rpc.publicnode.com",
   "ethereum-rpc.publicnode.com",
   "arbitrum-one-rpc.publicnode.com",
@@ -269,21 +276,28 @@ async function createServer() {
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "2mb" }));
 
-  // Health & TataService Blockchain defaults
+  // Health & HIMEX Smart Chain defaults
   app.get("/api/health", (_req, res) => {
+    const primaryNetwork = {
+      name: "HIMEX Smart Chain",
+      domain: HIMEX_DOMAIN,
+      port: HIMEX_RPC_PORT,
+      chainId: HIMEX_CHAIN_ID,
+      chainIdHex: `0x${HIMEX_CHAIN_ID.toString(16)}`,
+      currencyName: "HIMEX",
+      currencySymbol: "HMX",
+      rpcUrl: HIMEX_RPC_URL,
+      explorerUrl: HIMEX_EXPLORER_URL,
+      infoUrl: HIMEX_INFO_URL,
+      explorerApiUrl: HIMEX_EXPLORER_API_URL,
+      iconUrl: HIMEX_LOGO_URL,
+    };
+
     res.json({
       ok: true,
       service: "TokenChains Studio",
       solcVersion: solc.version(),
-      tataServiceNetwork: {
-        name: "TataService Blockchain",
-        domain: TATASERVICE_DOMAIN,
-        port: TATASERVICE_RPC_PORT,
-        chainId: TATASERVICE_CHAIN_ID,
-        currencySymbol: "TATA",
-        rpcUrl: TATASERVICE_RPC_URL,
-        explorerUrl: TATASERVICE_EXPLORER_URL,
-      },
+      himexNetwork: primaryNetwork,
     });
   });
 
@@ -510,7 +524,7 @@ async function createServer() {
           }
           if (cleanImport.startsWith("forge-std/")) {
             return {
-              error: `Foundry script library "${importPath}" runs in local Forge CLI, not in browser deployment. Compile and deploy the contract files (e.g. WTATA.sol, DepositContract.sol, TataStakingPool.sol) individually.`,
+              error: `Foundry script library "${importPath}" runs in local Forge CLI, not in browser deployment. Compile and deploy the contract files (e.g. WHMX.sol, DepositContract.sol, StakingPool.sol) individually.`,
             };
           }
           return {
@@ -653,7 +667,7 @@ async function createServer() {
     }
   });
 
-  // Allowlisted RPC probe & JSON-RPC proxy (avoids HTTPS->HTTP mixed-content block for tokenchains.duckdns.org:3001)
+  // Allowlisted RPC probe & JSON-RPC proxy (prevents browser CORS issues for HIMEX Smart Chain & public EVM RPCs)
   app.post("/api/network/probe", async (req, res) => {
     const { rpcUrl } = req.body as { rpcUrl?: unknown };
     if (typeof rpcUrl !== "string") {

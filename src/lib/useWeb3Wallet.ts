@@ -386,9 +386,9 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
           },
           metadata: {
             name: "TokenChains Studio",
-            description: "ERC-20 Token Creator & Solidity IDE for TataService Blockchain",
-            url: typeof window !== "undefined" ? window.location.origin : "https://rpctata.duckdns.org/rpc",
-            icons: [],
+            description: "ERC-20 Token Creator & Solidity IDE for HIMEX Smart Chain",
+            url: typeof window !== "undefined" ? window.location.origin : "https://rpchimex.duckdns.org/rpc",
+            icons: activeNetwork.iconUrl ? [activeNetwork.iconUrl] : [],
           },
         });
 
@@ -519,6 +519,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
                 },
                 rpcUrls: [network.rpcUrl],
                 blockExplorerUrls: network.explorerUrl ? [network.explorerUrl] : undefined,
+                iconUrls: network.iconUrl ? [network.iconUrl] : undefined,
               },
             ],
           });

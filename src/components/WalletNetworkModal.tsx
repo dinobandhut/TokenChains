@@ -203,9 +203,9 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
   };
 
   const currentUrl =
-    typeof window !== "undefined" ? window.location.href : "https://rpctata.duckdns.org";
+    typeof window !== "undefined" ? window.location.href : "https://rpchimex.duckdns.org";
 
-  const tataDomain = activeNetwork.domain || "rpctata.duckdns.org";
+  const himexDomain = activeNetwork.domain || "rpchimex.duckdns.org";
   const tataPort = activeNetwork.port || 443;
   const tataProtocol = activeNetwork.protocol || "https";
 
@@ -245,7 +245,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
         : protocol === "http" && tataPort === 443
           ? 80
           : tataPort;
-    const nextUrl = buildTataRpcUrl(protocol, tataDomain, nextPort);
+    const nextUrl = buildTataRpcUrl(protocol, himexDomain, nextPort);
     onUpdateTataServiceNetwork({ protocol, port: nextPort, rpcUrl: nextUrl });
   };
 
@@ -268,7 +268,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
               Connect a Wallet
             </h2>
             <p className="text-xs text-slate-400">
-              Multi-wallet connection &amp; TataService Blockchain (Chain {activeNetwork.chainId})
+              Multi-wallet connection &amp; {activeNetwork.name} (Chain {activeNetwork.chainId})
             </p>
           </div>
           <button
@@ -541,7 +541,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
             )}
           </div>
 
-          {/* TataService Blockchain Configuration & Selector */}
+          {/* HIMEX Smart Chain & EVM Networks Selector */}
           <div className="p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -692,8 +692,16 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
               <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                    <Globe className="h-4 w-4 text-blue-400" />
-                    TataService Blockchain Node Parameters
+                    {activeNetwork.iconUrl ? (
+                      <img
+                        src={activeNetwork.iconUrl}
+                        alt={activeNetwork.name}
+                        className="h-4 w-4 rounded-full object-cover"
+                      />
+                    ) : (
+                      <Globe className="h-4 w-4 text-blue-400" />
+                    )}
+                    {activeNetwork.name} Node Parameters
                   </div>
                   <div className="flex items-center gap-1 rounded-md bg-[#111827] p-0.5 border border-slate-800">
                     <button
@@ -726,7 +734,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
                     <label className="block text-[11px] text-slate-400 mb-1">RPC Domain</label>
                     <input
                       type="text"
-                      value={tataDomain}
+                      value={himexDomain}
                       onChange={(e) => {
                         const d = e.target.value;
                         onUpdateTataServiceNetwork({
@@ -746,7 +754,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
                         const p = Number(e.target.value) || 443;
                         onUpdateTataServiceNetwork({
                           port: p,
-                          rpcUrl: buildTataRpcUrl(tataProtocol, tataDomain, p),
+                          rpcUrl: buildTataRpcUrl(tataProtocol, himexDomain, p),
                         });
                       }}
                       className="w-full rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
@@ -785,6 +793,26 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
                       type="text"
                       value={activeNetwork.explorerUrl}
                       onChange={(e) => onUpdateTataServiceNetwork({ explorerUrl: e.target.value })}
+                      className="w-full rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Info URL</label>
+                    <input
+                      type="text"
+                      value={activeNetwork.infoUrl || ""}
+                      onChange={(e) => onUpdateTataServiceNetwork({ infoUrl: e.target.value })}
+                      className="w-full rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Explorer API URL</label>
+                    <input
+                      type="text"
+                      value={activeNetwork.explorerApiUrl || ""}
+                      onChange={(e) =>
+                        onUpdateTataServiceNetwork({ explorerApiUrl: e.target.value })
+                      }
                       className="w-full rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none"
                     />
                   </div>

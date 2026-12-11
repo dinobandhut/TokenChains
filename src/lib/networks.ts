@@ -8,24 +8,30 @@ export function isOwnerWallet(address?: string | null): boolean {
   return address.trim().toLowerCase() === OWNER_FEE_WALLET.toLowerCase();
 }
 
-export const TATASERVICE_DEFAULT_NETWORK: NetworkConfig = {
-  id: "tataservice-810161",
-  name: "TataService Blockchain",
+export const HIMEX_DEFAULT_NETWORK: NetworkConfig = {
+  id: "himex-810161",
+  name: "HIMEX Smart Chain",
   chainId: 810161,
-  domain: "rpctata.duckdns.org",
+  domain: "rpchimex.duckdns.org",
   port: 443,
   protocol: "https",
-  rpcUrl: "https://rpctata.duckdns.org/rpc",
-  currencyName: "TataService Coin",
-  currencySymbol: "TATA",
+  rpcUrl: "https://rpchimex.duckdns.org/rpc",
+  currencyName: "HIMEX",
+  currencySymbol: "HMX",
   decimals: 18,
-  explorerUrl: "https://exploretata.duckdns.org",
+  explorerUrl: "https://explorerhimex.duckdns.org",
+  infoUrl: "https://himex.duckdns.org",
+  explorerApiUrl: "https://explorerhimex.duckdns.org/api/v1",
+  iconUrl:
+    "https://gateway.pinata.cloud/ipfs/bafkreibo2rh25mov53dumr4ddpwdseal3sov3gq7f6t7zdojmxv266nhgy",
   creationFeeNative: "5",
   isTataService: true,
 };
 
+export const TATASERVICE_DEFAULT_NETWORK = HIMEX_DEFAULT_NETWORK;
+
 export const PRESET_NETWORKS: NetworkConfig[] = [
-  TATASERVICE_DEFAULT_NETWORK,
+  HIMEX_DEFAULT_NETWORK,
   {
     id: "ethereum-1",
     name: "Ethereum Mainnet",
@@ -184,7 +190,7 @@ export function resolveCreationFee(
 } {
   const matched = networks.find((n) => n.chainId === chainId);
   const symbol = matched?.currencySymbol ?? "ETH";
-  const networkName = matched?.name ?? (chainId ? `EVM Chain ${chainId}` : "TataService Blockchain");
+  const networkName = matched?.name ?? (chainId ? `EVM Chain ${chainId}` : "HIMEX Smart Chain");
 
   if (isOwnerWallet(walletAddress)) {
     return {

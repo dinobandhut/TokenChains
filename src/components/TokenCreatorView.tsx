@@ -141,10 +141,10 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
                     const nextName = e.target.value;
                     onChangeConfig({
                       name: nextName,
-                      contractName: sanitizeContractIdentifier(nextName || "TataToken"),
+                      contractName: sanitizeContractIdentifier(nextName || "HimexToken"),
                     });
                   }}
-                  placeholder="TataService Token"
+                  placeholder="HIMEX Token"
                   className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
@@ -159,7 +159,7 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
                   maxLength={12}
                   value={config.symbol}
                   onChange={(e) => onChangeConfig({ symbol: e.target.value.toUpperCase() })}
-                  placeholder="TATA"
+                  placeholder="HMX"
                   className="w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 font-mono text-sm text-slate-100 uppercase placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>

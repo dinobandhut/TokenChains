@@ -21,6 +21,9 @@ export interface NetworkConfig {
   currencySymbol: string;
   decimals: number;
   explorerUrl: string;
+  infoUrl?: string;
+  explorerApiUrl?: string;
+  iconUrl?: string;
   creationFeeNative?: string;
   isTataService?: boolean;
   isCustom?: boolean;

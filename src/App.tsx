@@ -16,9 +16,9 @@ import {
   sanitizeContractIdentifier,
 } from "./lib/erc20Generator";
 import {
+  HIMEX_DEFAULT_NETWORK,
   OWNER_FEE_WALLET,
   PRESET_NETWORKS,
-  TATASERVICE_DEFAULT_NETWORK,
   formatShortAddress,
   resolveCreationFee,
 } from "./lib/networks";
@@ -45,20 +45,20 @@ type WorkspaceTab = "creator" | "ide" | "deploy" | "transactions";
 
 const TX_HISTORY_STORAGE_KEY = "tokenchains_tx_history_v1";
 const DEPLOYED_STORAGE_KEY = "tokenchains_deployed_contracts_v1";
-const TATASERVICE_CONFIG_KEY = "tokenchains_tataservice_cfg_v2";
+const HIMEX_CONFIG_KEY = "tokenchains_himex_cfg_v3";
 const CUSTOM_NETWORKS_KEY = "tokenchains_custom_networks_v1";
 const CUSTOM_FILES_KEY = "tokenchains_custom_files_v1";
 
 const DEFAULT_TOKEN_CONFIG: TokenConfig = {
-  name: "TataService Token",
-  symbol: "TATA",
+  name: "HIMEX Token",
+  symbol: "HMX",
   decimals: 18,
   initialSupply: "1000000",
   maxCap: "10000000",
   useMaxCap: true,
   supplyMode: "mintable_burnable",
   license: "MIT",
-  contractName: "TataServiceToken",
+  contractName: "HimexToken",
 };
 
 export default function App() {
@@ -67,17 +67,17 @@ export default function App() {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [githubModalOpen, setGithubModalOpen] = useState(false);
 
-  // TataService Network & EVM Network List
-  const [tataNetwork, setTataNetwork] = useState<NetworkConfig>(() => {
+  // HIMEX Smart Chain & EVM Network List
+  const [himexNetwork, setHimexNetwork] = useState<NetworkConfig>(() => {
     try {
-      const saved = localStorage.getItem(TATASERVICE_CONFIG_KEY);
+      const saved = localStorage.getItem(HIMEX_CONFIG_KEY);
       if (saved) {
-        return { ...TATASERVICE_DEFAULT_NETWORK, ...JSON.parse(saved) };
+        return { ...HIMEX_DEFAULT_NETWORK, ...JSON.parse(saved) };
       }
     } catch {
       // fallback to default
     }
-    return TATASERVICE_DEFAULT_NETWORK;
+    return HIMEX_DEFAULT_NETWORK;
   });
 
   const [customNetworks, setCustomNetworks] = useState<NetworkConfig[]>(() => {
@@ -95,23 +95,23 @@ export default function App() {
 
   const networks = useMemo<NetworkConfig[]>(() => {
     return [
-      tataNetwork,
+      himexNetwork,
       ...PRESET_NETWORKS.filter((n) => !n.isTataService),
       ...customNetworks,
     ];
-  }, [tataNetwork, customNetworks]);
+  }, [himexNetwork, customNetworks]);
 
-  const [selectedNetworkId, setSelectedNetworkId] = useState<string>(tataNetwork.id);
+  const [selectedNetworkId, setSelectedNetworkId] = useState<string>(himexNetwork.id);
   const activeNetwork = useMemo(
-    () => networks.find((n) => n.id === selectedNetworkId) ?? tataNetwork,
-    [networks, selectedNetworkId, tataNetwork]
+    () => networks.find((n) => n.id === selectedNetworkId) ?? himexNetwork,
+    [networks, selectedNetworkId, himexNetwork]
   );
 
-  const updateTataServiceNetwork = useCallback((patch: Partial<NetworkConfig>) => {
-    setTataNetwork((prev) => {
+  const updateHimexNetwork = useCallback((patch: Partial<NetworkConfig>) => {
+    setHimexNetwork((prev) => {
       const next = { ...prev, ...patch };
       try {
-        localStorage.setItem(TATASERVICE_CONFIG_KEY, JSON.stringify(next));
+        localStorage.setItem(HIMEX_CONFIG_KEY, JSON.stringify(next));
       } catch {
         // ignore storage error
       }
@@ -146,9 +146,9 @@ export default function App() {
         }
         return next;
       });
-      setSelectedNetworkId((prevId) => (prevId === id ? tataNetwork.id : prevId));
+      setSelectedNetworkId((prevId) => (prevId === id ? himexNetwork.id : prevId));
     },
-    [tataNetwork.id]
+    [himexNetwork.id]
   );
 
   // Wallet Hook (Multi-wallet + WalletConnect + ethers)
@@ -190,7 +190,7 @@ export default function App() {
     }
     return starters;
   });
-  const [activeFileId, setActiveFileId] = useState<string>("contracts/TataToken.sol");
+  const [activeFileId, setActiveFileId] = useState<string>("contracts/HimexToken.sol");
 
   useEffect(() => {
     try {
@@ -208,7 +208,7 @@ export default function App() {
       const nextSource = generateERC20Solidity(next);
       setFiles((prevFiles) =>
         prevFiles.map((f) =>
-          f.id === "contracts/TataToken.sol" ? { ...f, content: nextSource } : f
+          f.id === "contracts/HimexToken.sol" ? { ...f, content: nextSource } : f
         )
       );
       return next;
@@ -272,7 +272,7 @@ export default function App() {
       level: "info",
       timestamp: new Date().toLocaleTimeString(),
       title: "TokenChains Studio initialized",
-      detail: `TataService Network configured at ${TATASERVICE_DEFAULT_NETWORK.rpcUrl} (Chain ID ${TATASERVICE_DEFAULT_NETWORK.chainId}).`,
+      detail: `HIMEX Smart Chain configured at ${HIMEX_DEFAULT_NETWORK.rpcUrl} (Chain ID ${HIMEX_DEFAULT_NETWORK.chainId}).`,
     },
   ]);
 
@@ -732,7 +732,7 @@ export default function App() {
     (id: string) => {
       setFiles((prev) => prev.filter((f) => f.id !== id));
       if (activeFileId === id) {
-        setActiveFileId("contracts/TataToken.sol");
+        setActiveFileId("contracts/HimexToken.sol");
       }
     },
     [activeFileId]
@@ -870,7 +870,7 @@ export default function App() {
                 onCompile={handleCompileFromCreator}
                 onCompileAndDeploy={handleCompileAndDeploy}
                 onOpenInIde={() => {
-                  setActiveFileId("contracts/TataToken.sol");
+                  setActiveFileId("contracts/HimexToken.sol");
                   setActiveTab("ide");
                 }}
                 compiling={compiling}
@@ -1108,7 +1108,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Multi-Wallet, WalletConnect & TataService Blockchain Modal */}
+      {/* Multi-Wallet, WalletConnect & HIMEX Smart Chain Modal */}
       <WalletNetworkModal
         open={walletModalOpen}
         onClose={() => setWalletModalOpen(false)}
@@ -1139,7 +1139,7 @@ export default function App() {
         networks={networks}
         activeNetwork={activeNetwork}
         onSelectNetwork={(net) => setSelectedNetworkId(net.id)}
-        onUpdateTataServiceNetwork={updateTataServiceNetwork}
+        onUpdateTataServiceNetwork={updateHimexNetwork}
         onAddCustomNetwork={handleAddCustomNetwork}
         onRemoveCustomNetwork={handleRemoveCustomNetwork}
         onSwitchOrAddNetwork={switchOrAddNetwork}

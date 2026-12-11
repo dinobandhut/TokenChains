@@ -150,7 +150,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           </div>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
             {transactions.length === 0
-              ? "Deploy an ERC-20 contract or execute mint, burn, and transfer transactions on TataService Network to see live receipts here."
+              ? "Deploy an ERC-20 contract or execute mint, burn, and transfer transactions on HIMEX Smart Chain to see live receipts here."
               : "Adjust your filter tab or search query to view other recorded transactions."}
           </p>
           {transactions.length === 0 && (

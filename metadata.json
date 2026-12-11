@@ -1,6 +1,6 @@
 {
   "name": "TokenChains Studio",
-  "description": "Remix-style Solidity IDE and ERC-20 Token Creator for TataService Network with MetaMask and WalletConnect support.",
+  "description": "Remix-style Solidity IDE and ERC-20 Token Creator for HIMEX Smart Chain (HMX) and EVM blockchains with MetaMask and WalletConnect support.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

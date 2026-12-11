@@ -11,15 +11,21 @@ services:
         value: "22.23.5"
       - key: NODE_ENV
         value: production
-      - key: TATASERVICE_DOMAIN
-        value: rpctata.duckdns.org
-      - key: TATASERVICE_RPC_PORT
+      - key: HIMEX_DOMAIN
+        value: rpchimex.duckdns.org
+      - key: HIMEX_RPC_PORT
         value: "443"
-      - key: TATASERVICE_RPC_URL
-        value: https://rpctata.duckdns.org/rpc
-      - key: TATASERVICE_CHAIN_ID
+      - key: HIMEX_RPC_URL
+        value: https://rpchimex.duckdns.org/rpc
+      - key: HIMEX_CHAIN_ID
         value: "810161"
-      - key: TATASERVICE_EXPLORER_URL
-        value: https://exploretata.duckdns.org
+      - key: HIMEX_EXPLORER_URL
+        value: https://explorerhimex.duckdns.org
+      - key: HIMEX_INFO_URL
+        value: https://himex.duckdns.org
+      - key: HIMEX_EXPLORER_API_URL
+        value: https://explorerhimex.duckdns.org/api/v1
+      - key: HIMEX_LOGO_URL
+        value: https://gateway.pinata.cloud/ipfs/bafkreibo2rh25mov53dumr4ddpwdseal3sov3gq7f6t7zdojmxv266nhgy
       - key: VITE_WALLETCONNECT_PROJECT_ID
         value: b975525d04c279d5214e35c6fbb85b4a
