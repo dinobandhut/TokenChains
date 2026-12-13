@@ -124,7 +124,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
   const pendingTxAbortRef = useRef<(() => void) | null>(null);
 
   const saveWcProjectId = useCallback((id: string) => {
-    const trimmed = id.trim();
+    const trimmed = id.trim() || DEFAULT_WC_PROJECT_ID;
     setWcProjectIdState(trimmed);
     try {
       localStorage.setItem(WC_PROJECT_ID_STORAGE_KEY, trimmed);
@@ -340,14 +340,9 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
 
   const connectWalletConnect = useCallback(
     async (overrideProjectId?: string, useOfficialModal = true) => {
-      const effectiveProjectId = (overrideProjectId ?? wcProjectId).trim();
-      if (!effectiveProjectId) {
-        const msg = "Enter a WalletConnect Project ID from cloud.walletconnect.com to initialize QR pairing.";
-        setState((prev) => ({ ...prev, error: msg }));
-        return { ok: false as const, error: msg };
-      }
+      const effectiveProjectId = (overrideProjectId ?? wcProjectId).trim() || DEFAULT_WC_PROJECT_ID;
 
-      if (overrideProjectId) {
+      if (overrideProjectId && overrideProjectId.trim()) {
         saveWcProjectId(overrideProjectId);
       }
 
