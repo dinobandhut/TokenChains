@@ -22,8 +22,10 @@ import { WalletState } from "../lib/useWeb3Wallet";
 import {
   OWNER_FEE_WALLET,
   formatShortAddress,
+  isOwnerWallet,
   resolveCreationFee,
 } from "../lib/networks";
+import { OwnerFeeEditor } from "./OwnerFeeEditor";
 
 const STANDARD_ERC20_INTERACT_ABI: Record<string, unknown>[] = [
   { type: "function", name: "name", stateMutability: "view", inputs: [], outputs: [{ type: "string" }] },
@@ -143,6 +145,10 @@ interface DeployInteractViewProps {
   onOpenWalletModal: () => void;
   onSwitchNetwork: () => Promise<void>;
   onCompileCurrent: () => Promise<boolean>;
+  onUpdateChainFee: (
+    chainId: number,
+    feeNative: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
@@ -163,6 +169,7 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
   onOpenWalletModal,
   onSwitchNetwork,
   onCompileCurrent,
+  onUpdateChainFee,
 }) => {
   const [loadAddressInput, setLoadAddressInput] = useState("");
   const [loadNameInput, setLoadNameInput] = useState("ExternalERC20");
@@ -460,6 +467,16 @@ export const DeployInteractView: React.FC<DeployInteractViewProps> = ({
                           {formatShortAddress(OWNER_FEE_WALLET)}
                         </span>
                       </div>
+                      {isOwnerWallet(wallet.address) && (
+                        <div className="pt-1 border-t border-slate-800/80">
+                          <OwnerFeeEditor
+                            walletAddress={wallet.address}
+                            networks={networks}
+                            defaultChainId={effectiveChainId}
+                            onSaveFee={onUpdateChainFee}
+                          />
+                        </div>
+                      )}
                     </div>
                     {constructorParams.length > 0 && (
                       <div className="rounded-lg border border-slate-800 bg-[#0B0F17] p-3.5 space-y-2.5">

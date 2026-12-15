@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import solc from "solc";
 import zlib from "zlib";
+import { verifyMessage } from "ethers";
 import { fileURLToPath } from "url";
 
 dotenv.config();
@@ -26,6 +27,38 @@ const HIMEX_EXPLORER_API_URL =
 const HIMEX_LOGO_URL =
   process.env.HIMEX_LOGO_URL ||
   "https://gateway.pinata.cloud/ipfs/bafkreibo2rh25mov53dumr4ddpwdseal3sov3gq7f6t7zdojmxv266nhgy";
+const OWNER_FEE_WALLET = "0x3f48248FFE235a5205d1D781fB6c852c71fc1556";
+const FEE_DATA_DIR = path.resolve(__dirname, ".data");
+const FEE_FILE_PATH = path.join(FEE_DATA_DIR, "fee-overrides.json");
+const FEE_VALUE_RE = /^\d+(\.\d{1,18})?$/;
+
+function loadFeeOverrides(): Record<string, string> {
+  try {
+    if (!fs.existsSync(FEE_FILE_PATH)) return {};
+    const parsed = JSON.parse(fs.readFileSync(FEE_FILE_PATH, "utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/^\d+$/.test(k) && typeof v === "string" && FEE_VALUE_RE.test(v)) {
+        clean[k] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveFeeOverrides(fees: Record<string, string>): void {
+  try {
+    fs.mkdirSync(FEE_DATA_DIR, { recursive: true });
+    fs.writeFileSync(FEE_FILE_PATH, JSON.stringify(fees, null, 2), "utf8");
+  } catch {
+    // Keep in-memory overrides even if disk is read-only
+  }
+}
+
+const feeOverrides: Record<string, string> = loadFeeOverrides();
 
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_.\-/]{1,180}\.sol$/;
 const PRIVATE_HOST_RE =
@@ -299,6 +332,68 @@ async function createServer() {
       solcVersion: solc.version(),
       himexNetwork: primaryNetwork,
     });
+  });
+
+  // Public read + Owner-signed update for per-chain token creation fees
+  app.get("/api/fees", (_req, res) => {
+    res.json({
+      ok: true,
+      ownerWallet: OWNER_FEE_WALLET,
+      fees: feeOverrides,
+    });
+  });
+
+  app.post("/api/fees", (req, res) => {
+    try {
+      const { chainId, feeNative, message, signature } = req.body as {
+        chainId?: unknown;
+        feeNative?: unknown;
+        message?: unknown;
+        signature?: unknown;
+      };
+
+      const parsedChainId = Number(chainId);
+      if (!Number.isInteger(parsedChainId) || parsedChainId <= 0) {
+        return res.status(400).json({ ok: false, error: "Invalid chainId." });
+      }
+      if (typeof feeNative !== "string" || !FEE_VALUE_RE.test(feeNative.trim())) {
+        return res.status(400).json({ ok: false, error: "Invalid fee amount." });
+      }
+      if (typeof message !== "string" || typeof signature !== "string" || !signature.trim()) {
+        return res.status(400).json({ ok: false, error: "Owner signature is required." });
+      }
+
+      const cleanedFee = feeNative.trim();
+      const expectedPrefix = `TokenChains Studio Fee Update\nChain ID: ${parsedChainId}\nFee: ${cleanedFee}\nTimestamp: `;
+      if (!message.startsWith(expectedPrefix)) {
+        return res.status(400).json({ ok: false, error: "Invalid fee update message format." });
+      }
+
+      const tsStr = message.slice(expectedPrefix.length).trim();
+      const ts = Number(tsStr);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 10 * 60 * 1000) {
+        return res.status(400).json({ ok: false, error: "Fee update signature expired. Please try again." });
+      }
+
+      const signerAddress = verifyMessage(message, signature);
+      if (signerAddress.toLowerCase() !== OWNER_FEE_WALLET.toLowerCase()) {
+        return res.status(403).json({
+          ok: false,
+          error: "Unauthorized: only the Owner wallet can edit creation fees.",
+        });
+      }
+
+      feeOverrides[String(parsedChainId)] = cleanedFee;
+      saveFeeOverrides(feeOverrides);
+
+      return res.json({
+        ok: true,
+        fees: feeOverrides,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to verify fee update signature.";
+      return res.status(400).json({ ok: false, error: msg });
+    }
   });
 
   // Fetch public Solidity files from GitHub repo/folder/file URLs (uses codeload/raw to avoid shared-IP API 403 limits)

@@ -1,9 +1,15 @@
 import React from "react";
 import { AlertCircle, CheckCircle2, Code2, Cpu, Rocket } from "lucide-react";
 import { SupplyMode, TokenConfig, sanitizeContractIdentifier } from "../lib/erc20Generator";
-import { OWNER_FEE_WALLET, formatShortAddress, resolveCreationFee } from "../lib/networks";
+import {
+  OWNER_FEE_WALLET,
+  formatShortAddress,
+  isOwnerWallet,
+  resolveCreationFee,
+} from "../lib/networks";
 import { CompileResult, NetworkConfig } from "../types/web3";
 import { SolidityEditor } from "./SolidityEditor";
+import { OwnerFeeEditor } from "./OwnerFeeEditor";
 
 interface TokenCreatorViewProps {
   config: TokenConfig;
@@ -18,6 +24,10 @@ interface TokenCreatorViewProps {
   networks: NetworkConfig[];
   walletAddress?: string | null;
   walletChainId?: number | null;
+  onUpdateChainFee: (
+    chainId: number,
+    feeNative: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const SUPPLY_MODES: Array<{
@@ -60,10 +70,13 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
   networks,
   walletAddress,
   walletChainId,
+  onUpdateChainFee,
 }) => {
   const isMintable = config.supplyMode === "mintable" || config.supplyMode === "mintable_burnable";
   const contractIdentifier = sanitizeContractIdentifier(config.contractName || config.name);
-  const feeInfo = resolveCreationFee(walletChainId ?? activeNetwork.chainId, walletAddress, networks);
+  const effectiveChainId = walletChainId ?? activeNetwork.chainId;
+  const feeInfo = resolveCreationFee(effectiveChainId, walletAddress, networks);
+  const isOwner = isOwnerWallet(walletAddress);
 
   return (
     <div className="space-y-6">
@@ -267,7 +280,7 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-800 bg-[#0B0F17] px-3.5 py-2.5 text-xs space-y-1">
+          <div className="rounded-lg border border-slate-800 bg-[#0B0F17] px-3.5 py-2.5 text-xs space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400">Creation Fee ({feeInfo.networkName})</span>
               <span
@@ -286,6 +299,16 @@ export const TokenCreatorView: React.FC<TokenCreatorViewProps> = ({
                 {formatShortAddress(OWNER_FEE_WALLET)}
               </span>
             </div>
+            {isOwner && (
+              <div className="pt-1 border-t border-slate-800/80">
+                <OwnerFeeEditor
+                  walletAddress={walletAddress}
+                  networks={networks}
+                  defaultChainId={effectiveChainId}
+                  onSaveFee={onUpdateChainFee}
+                />
+              </div>
+            )}
           </div>
 
           <div className="border-t border-slate-800/80 pt-5 flex flex-wrap items-center gap-3">

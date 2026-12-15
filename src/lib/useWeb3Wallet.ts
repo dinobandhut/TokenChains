@@ -815,6 +815,16 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     [activeNetwork.rpcUrl, refreshAccountMetrics, requestWalletWithTimeout, state.address, state.connected]
   );
 
+  const signMessage = useCallback(async (message: string): Promise<string> => {
+    const provider = rawProviderRef.current;
+    if (!provider) {
+      throw new Error("Connect your wallet first to sign this action.");
+    }
+    const browserProvider = new BrowserProvider(provider);
+    const signer = await browserProvider.getSigner();
+    return signer.signMessage(message);
+  }, []);
+
   const clearError = useCallback(() => {
     setState((prev) => ({ ...prev, error: null }));
   }, []);
@@ -832,6 +842,7 @@ export function useWeb3Wallet(activeNetwork: NetworkConfig) {
     switchOrAddNetwork,
     deployContract,
     callContractMethod,
+    signMessage,
     clearError,
   };
 }

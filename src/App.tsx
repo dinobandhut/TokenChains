@@ -20,6 +20,7 @@ import {
   OWNER_FEE_WALLET,
   PRESET_NETWORKS,
   formatShortAddress,
+  isOwnerWallet,
   resolveCreationFee,
 } from "./lib/networks";
 import { useWeb3Wallet } from "./lib/useWeb3Wallet";
@@ -48,6 +49,7 @@ const DEPLOYED_STORAGE_KEY = "tokenchains_deployed_contracts_v1";
 const HIMEX_CONFIG_KEY = "tokenchains_himex_cfg_v3";
 const CUSTOM_NETWORKS_KEY = "tokenchains_custom_networks_v1";
 const CUSTOM_FILES_KEY = "tokenchains_custom_files_v1";
+const FEE_OVERRIDES_KEY = "tokenchains_fee_overrides_v1";
 
 const DEFAULT_TOKEN_CONFIG: TokenConfig = {
   name: "HIMEX Token",
@@ -93,13 +95,32 @@ export default function App() {
     return [];
   });
 
+  const [feeOverrides, setFeeOverrides] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem(FEE_OVERRIDES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, string>)
+          : {};
+      }
+    } catch {
+      // ignore storage error
+    }
+    return {};
+  });
+
   const networks = useMemo<NetworkConfig[]>(() => {
-    return [
+    const base = [
       himexNetwork,
       ...PRESET_NETWORKS.filter((n) => !n.isTataService),
       ...customNetworks,
     ];
-  }, [himexNetwork, customNetworks]);
+    return base.map((net) => {
+      const override = feeOverrides[String(net.chainId)];
+      return override !== undefined ? { ...net, creationFeeNative: override } : net;
+    });
+  }, [himexNetwork, customNetworks, feeOverrides]);
 
   const [selectedNetworkId, setSelectedNetworkId] = useState<string>(himexNetwork.id);
   const activeNetwork = useMemo(
@@ -164,6 +185,7 @@ export default function App() {
     switchOrAddNetwork,
     deployContract,
     callContractMethod,
+    signMessage,
     clearError,
   } = useWeb3Wallet(activeNetwork);
 
@@ -354,6 +376,86 @@ export default function App() {
       }
     },
     [appendLog]
+  );
+
+  // Sync Owner-configured fee overrides from backend on startup
+  useEffect(() => {
+    let active = true;
+    fetch("/api/fees")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; fees?: Record<string, string> } | null) => {
+        if (!active || !data?.ok || !data.fees) return;
+        setFeeOverrides(data.fees);
+        try {
+          localStorage.setItem(FEE_OVERRIDES_KEY, JSON.stringify(data.fees));
+        } catch {
+          // ignore storage error
+        }
+      })
+      .catch(() => {
+        // fallback cleanly to local defaults
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Owner-only fee update handler (requires signature from OWNER_FEE_WALLET)
+  const handleUpdateChainFee = useCallback(
+    async (chainId: number, rawFee: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!wallet.connected || !isOwnerWallet(wallet.address)) {
+        return { ok: false, error: "Only the Owner wallet can edit creation fees." };
+      }
+
+      const cleanedFee = rawFee.trim();
+      if (!/^\d+(\.\d{1,18})?$/.test(cleanedFee)) {
+        return { ok: false, error: "Enter a valid non-negative numeric fee." };
+      }
+
+      try {
+        const message = `TokenChains Studio Fee Update\nChain ID: ${chainId}\nFee: ${cleanedFee}\nTimestamp: ${Date.now()}`;
+        const signature = await signMessage(message);
+
+        const res = await fetch("/api/fees", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chainId,
+            feeNative: cleanedFee,
+            message,
+            signature,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          fees?: Record<string, string>;
+          error?: string;
+        };
+
+        if (!res.ok || !data.ok || !data.fees) {
+          return { ok: false, error: data.error || "Failed to update creation fee." };
+        }
+
+        setFeeOverrides(data.fees);
+        try {
+          localStorage.setItem(FEE_OVERRIDES_KEY, JSON.stringify(data.fees));
+        } catch {
+          // ignore storage error
+        }
+
+        const matched = networks.find((n) => n.chainId === chainId);
+        appendLog(
+          "success",
+          `Updated creation fee on ${matched?.name ?? `Chain ${chainId}`}`,
+          `Normal user fee set to ${cleanedFee} ${matched?.currencySymbol ?? ""}`
+        );
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Fee update signature rejected.";
+        return { ok: false, error: msg };
+      }
+    },
+    [appendLog, networks, signMessage, wallet.address, wallet.connected]
   );
 
   // Real Solidity Compile Handler (passes all workspace files for import resolution)
@@ -879,6 +981,7 @@ export default function App() {
                 networks={networks}
                 walletAddress={wallet.address}
                 walletChainId={wallet.chainId}
+                onUpdateChainFee={handleUpdateChainFee}
               />
             )}
 
@@ -1048,6 +1151,7 @@ export default function App() {
                   }
                 }}
                 onCompileCurrent={handleCompileFromCreator}
+                onUpdateChainFee={handleUpdateChainFee}
               />
             )}
 
@@ -1145,6 +1249,7 @@ export default function App() {
         onSwitchOrAddNetwork={switchOrAddNetwork}
         rpcProbe={rpcProbe}
         onProbeRpc={handleProbeRpc}
+        onUpdateChainFee={handleUpdateChainFee}
         onClearError={clearError}
       />
 

@@ -19,6 +19,7 @@ import {
 import { NetworkConfig, RpcProbeStatus, WalletKind } from "../types/web3";
 import { WalletState } from "../lib/useWeb3Wallet";
 import { OWNER_FEE_WALLET, formatShortAddress, isOwnerWallet } from "../lib/networks";
+import { OwnerFeeEditor } from "./OwnerFeeEditor";
 
 interface WalletNetworkModalProps {
   open: boolean;
@@ -42,6 +43,10 @@ interface WalletNetworkModalProps {
   onSwitchOrAddNetwork: (network: NetworkConfig) => Promise<{ ok: boolean; error?: string }>;
   rpcProbe: RpcProbeStatus;
   onProbeRpc: (rpcUrl: string) => Promise<void>;
+  onUpdateChainFee: (
+    chainId: number,
+    feeNative: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onClearError: () => void;
 }
 
@@ -151,6 +156,7 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
   onSwitchOrAddNetwork,
   rpcProbe,
   onProbeRpc,
+  onUpdateChainFee,
   onClearError,
 }) => {
   const [projectIdInput, setProjectIdInput] = useState(wcProjectId);
@@ -574,6 +580,16 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
               </div>
             </div>
 
+            {ownerExempt && (
+              <OwnerFeeEditor
+                walletAddress={wallet.address}
+                networks={networks}
+                defaultChainId={activeNetwork.chainId}
+                onSaveFee={onUpdateChainFee}
+                compactButtonLabel="Edit Chain Fees (Owner Only)"
+              />
+            )}
+
             {showAddCustom && (
               <form
                 onSubmit={handleSaveCustomNetwork}
@@ -667,7 +683,10 @@ export const WalletNetworkModal: React.FC<WalletNetworkModalProps> = ({
                     >
                       <div className="text-xs font-semibold truncate">{net.name}</div>
                       <div className="mt-0.5 font-mono text-[11px] text-slate-400 truncate tabular-nums">
-                        ID {net.chainId} · {net.currencySymbol} · Fee {displayFee} {net.currencySymbol}
+                        ID {net.chainId} · {net.currencySymbol} ·{" "}
+                        {ownerExempt
+                          ? `0 (User: ${net.creationFeeNative ?? (net.chainId === 810161 ? "5" : "0")} ${net.currencySymbol})`
+                          : `Fee ${displayFee} ${net.currencySymbol}`}
                       </div>
                     </button>
                     <div className="flex items-center gap-1.5 shrink-0">
